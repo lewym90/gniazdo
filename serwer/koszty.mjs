@@ -373,8 +373,8 @@ export function fakty(tytul, tekst) {
   else if (/bezpośrednio od właścic|od właściciela|bez pośredni|właściciel\p{L}* wynajm|ogłoszenie prywatne|ofert\p{L}* (prywatn|bezpośredni)|\bbezpośrednio\b/iu.test(c)) f.kto = 'właściciel';
   else if (/biur\p{L}* nieruchomości/iu.test(c)) f.kto = 'biuro';
   const tel = [...c.matchAll(/(?<![\d/])(?:\+?48[ -]?)?([4-8]\d{2})[ -.]?(\d{3})[ -.]?(\d{3})(?![\d/])/g)].map((x) => `${x[1]} ${x[2]} ${x[3]}`); if (tel.length) f.telefon = tel[0];
-  const u = []; const ma = (n, r, nie) => { const l = c.split(/[\n.;]/).find((x) => r.test(x)); if (l && !(nie && nie.test(l))) u.push(n); };
-  ma('klimatyzacja', /klimatyz|\bklima\b|\ba\/c\b/i, /bez klim|brak klim/i); ma('balkon', /balkon/i, /bez balk|brak balk|zakaz/i); ma('taras', /\btaras/i); ma('loggia', /loggi/i); ma('ogródek', /ogródek|ogródk/i, /działk|ROD/i);
+  const u = []; const ma = (n, r, nie) => { if (['taras', 'ogródek'].includes(n)) { if (c.split(/[\n.;]/).some((x) => r.test(x) && !nie.test(x))) u.push(n); return; } const l = c.split(/[\n.;]/).find((x) => r.test(x)); if (l && !(nie && nie.test(l))) u.push(n); };
+  ma('klimatyzacja', /klimatyz|\bklima\b|\ba\/c\b/i, /bez klim|brak klim/i); ma('balkon', /balkon/i, /bez balk|brak balk|zakaz/i); ma('taras', /\btaras(?!ow)/i, /balkonów ?\/ ?tarasów|wiślane taras|rozległymi tarasami|taras\w* (widok|ogóln|wspóln)/i); ma('loggia', /loggi/i); ma('ogródek', /ogródek|ogródk/i, /działk|ROD|widok\p{L}* na|pobliż|plac zabaw|jordan|restaur|kawiar|wspóln/iu);
   ma('winda', /\bwind[aąęy]/i, /bez wind|brak wind/i); ma('zmywarka', /zmywark|dishwasher/i, /bez zmyw|brak zmyw/i); ma('pralka', /\bpralk|pralko-/i, /bez pral|brak pral|miejsce na pral/i); ma('piekarnik', /piekarnik/i, /bez piek|brak piek/i);
   ma('garaż', /garaż/i, /brak|bez garaż/i); ma('komórka lokatorska', /komórk\p{L}* lokat|\bpiwnic/iu, /brak|bez kom/i); ma('umeblowane', /umeblowan|w pełni wyposaż/i, /nieumeblowan|bez mebli/i); ma('osobna kuchnia', /(osobn|oddzieln|oddzieloną|widn)\p{L}* kuchni/iu);
   f.udogodnienia = u;

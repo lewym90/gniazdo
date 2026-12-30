@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.2.0';
+const WERSJA = '1.3.0';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -103,7 +103,7 @@ function kartaHTML(o) {
     ${sk.length > 1 ? `${pasek(sk)}<div class="skladniki">${sk.map((s) => `<span><i class="s-${s.g}"></i>${s.nazwa} ${licz(s.kwota)}</span>`).join('')}</div>` : ''}
     <div class="gdzie"><h2>${esc(miejsce(d))}</h2><p>${esc([podmiejsce(d), d.rynek != null ? `${licz(d.rynek, 1)}${NB}km od Rynku` : ''].filter(Boolean).join(', '))}</p></div>
     <div class="liczby">${[d.metraz && `${licz(d.metraz, 2)}${NB}m²`, pokoje(d.pokoje), pietro(d)].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
-    ${cech.length ? `<div class="cechy">${cech.join('')}</div>` : ''}${wstazki(o)}${o.notatka ? `<p class="notka">${esc(o.notatka)}</p>` : ''}${o.znalezione && !o.odpada ? '<div class="decyzja"><button class="drugi" data-a="zostaw">Zostaw</button><button class="drugi pusty" data-a="odpada">Odpada</button></div>' : ''}</div>`;
+    ${cech.length ? `<div class="cechy">${cech.join('')}</div>` : ''}${wstazki(o)}${o.notatka ? `<p class="notka">${esc(o.notatka)}</p>` : ''}${o.znalezione && !o.odpada ? '<div class="decyzja"><button class="drugi" data-a="zostaw">Do moich</button><button class="drugi pusty" data-a="odpada">Odpada</button></div>' : ''}</div>`;
 }
 let pierwsze = true;
 const doPomocy = (o) => !o.d && o.stan !== 'czyta';
@@ -123,7 +123,7 @@ function rysuj() {
   if (!token) return;
   for (const b of document.querySelectorAll('[data-z]')) { b.setAttribute('aria-selected', b.dataset.z === zakladka); $('b', b).textContent = dane.filter(wZakladce[b.dataset.z]).length || ''; }
   const mapa = widok === 'mapa'; el.mapaW.hidden = !mapa; el.lista.hidden = el.pomoc.hidden = mapa; const puste = !mapa && wczytane && !widoczne().length; el.pusto.hidden = !puste; $('.kolejnosc').hidden = mapa || !dane.length; $('#kolejnosc').value = zakladka === 'znalezione' ? kolejnoscZ : kolejnosc; $('#btn-szukam').hidden = zakladka !== 'znalezione'; if (szukam) $('#btn-szukam span').textContent = szukam.wl ? `Do ${zl(szukam.maks)}, od ${licz(szukam.metraz)}${NB}m²` : 'Szukanie wyłączone';
-  if (puste) el.pusto.innerHTML = zakladka === 'znalezione' ? `<p>${szukam && !szukam.wl ? 'Szukanie jest wyłączone.' : szukam?.czeka ? 'Przeglądam portale. Pierwsze mieszkania pojawią się tu za chwilę.' : 'Nic nowego. Gdy pojawi się pasujące mieszkanie, będzie tutaj.'}</p>` : dane.length ? `<p>${zakladka === 'ulubione' ? 'Dotknij serca na zdjęciu mieszkania, a trafi tutaj.' : zakladka === 'odpadly' ? 'Tu trafią mieszkania, które odrzucisz.' : 'Tu są mieszkania, które wkleisz albo zostawisz ze znalezionych.'}</p>`
+  if (puste) el.pusto.innerHTML = zakladka === 'znalezione' ? `<p>${szukam && !szukam.wl ? 'Szukanie jest wyłączone.' : szukam?.czeka ? 'Przeglądam portale. Pierwsze mieszkania pojawią się tu za chwilę.' : 'Nic nowego. Gdy pojawi się pasujące mieszkanie, będzie tutaj.'}</p>` : dane.length ? `<p>${zakladka === 'ulubione' ? 'Dotknij serca na zdjęciu mieszkania, a trafi tutaj.' : zakladka === 'odpadly' ? 'Tu trafią mieszkania, które odrzucisz.' : 'Tu są mieszkania, które sam dodasz albo przeniesiesz ze Znalezionych.'}</p>`
     : `<img src="ikony/ikona-192.png" alt=""><h2>Dodaj pierwsze mieszkanie</h2><ol><li>W ogłoszeniu wybierz Udostępnij, a potem Kopiuj link.</li><li>${matchMedia('(min-width:900px)').matches ? 'Wklej link w pole u góry' : 'Wróć tutaj i dotknij Wklej link'}. Może być kilka linków naraz.</li></ol>`;
   if (mapa) rysujMape(); else rysujListe(); if (otwarte) rysujSzczegoly();
 }
@@ -135,7 +135,7 @@ for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
   if (a === 'ulub') return serce(o); if (a === 'zostaw') return zostaw(o); if (a === 'odpada') return odrzuc(o); if (a === 'dalej') return przesun(b, 1); if (a === 'wstecz') return przesun(b, -1);
   if (a === 'zrzuty') return arkuszZrzutow(o); if (a === 'tresc') return arkuszTresci(o); if (a === 'odswiez') return odswiez(o); if (a === 'usun') return usun(o, b); if (o.d) otworz(o.id);
 });
-function zostaw(o) { zmien(o, { znalezione: false, zostaw: true }); toast('Zapisane. Znajdziesz je w zakładce Zapisane.'); }
+function zostaw(o) { zmien(o, { znalezione: false, zostaw: true }); toast('Jest w zakładce Moje.'); }
 function odrzuc(o) { zmien(o, { odpada: !o.odpada }); toast(o.odpada ? 'Przeniesione do zakładki Odpadły.' : 'Wróciło na listę.'); }
 function serce(o) { zmien(o, { ulubione: !o.ulubione, ...(o.znalezione && !o.ulubione ? { znalezione: false } : {}) }); }
 async function odswiez(o) { try { await api(`/ogloszenia/${o.id}/odswiez`, { method: 'POST' }); if (o.d) toast('Sprawdzam ogłoszenie jeszcze raz.'); else o.stan = 'czyta'; rysuj(); setTimeout(wczytaj, 1200); } catch (e) { toast(e.message); } }
@@ -170,7 +170,7 @@ function szczegolyHTML(o) {
     <section><h3>Wasza notatka</h3><textarea id="notatka" placeholder="Np. dzwonić po 17, pytać o miejsce w garażu" aria-label="Notatka">${esc(o.notatka)}</textarea></section>
     ${opis ? `<section><h3>Opis z ogłoszenia</h3><div class="opis ${opis.length > 500 ? 'krotki' : ''}">${esc(opis)}</div>${opis.length > 500 ? '<button class="zwykly" data-a="opis">Pokaż cały opis</button>' : ''}</section>` : ''}
     <div class="stopka">${d.kontakt ? `<p>Kontakt: ${esc(d.kontakt)}</p>` : ''}<p>${o.znikla || !o.sprawdzone || !o.url ? '' : `Sprawdzone ${kiedy(o.sprawdzone)}`}</p><button class="zwykly" data-a="popraw">Popraw dane</button><button class="zwykly" data-a="dodaj-zdj">Dodaj zdjęcia</button>${o.url && o.portal.id !== 'facebook' ? '<button class="zwykly" data-a="odswiez">Sprawdź teraz</button>' : ''}<button class="zwykly" data-a="usun">Usuń</button></div>
-  </div></div></div></div><div class="dzialania">${o.url ? `<a class="glowny" href="${esc(o.url)}" target="_blank" rel="noopener">${o.znalezione && !o.odpada ? 'Otwórz' : 'Otwórz ogłoszenie'}</a>` : ''}${d.telefon ? `<a class="${o.url ? 'kw' : 'glowny'}" href="tel:+48${esc(d.telefon.replace(/\D/g, '').replace(/^(00)?48(?=\d{9}$)/, ''))}" aria-label="Zadzwoń ${esc(d.telefon)}">${ik('tel')}${o.url ? '' : esc(d.telefon)}</a>` : ''}${o.znalezione && !o.odpada ? '<button class="drugi" data-a="zostaw">Zostaw</button>' : `<button class="kw" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button>`}<button class="drugi" data-a="odpada">${o.odpada ? 'Przywróć' : 'Odpada'}</button></div>`;
+  </div></div></div></div><div class="dzialania">${o.url ? `<a class="glowny" href="${esc(o.url)}" target="_blank" rel="noopener">${o.znalezione && !o.odpada ? 'Otwórz' : 'Otwórz ogłoszenie'}</a>` : ''}${d.telefon ? `<a class="${o.url ? 'kw' : 'glowny'}" href="tel:+48${esc(d.telefon.replace(/\D/g, '').replace(/^(00)?48(?=\d{9}$)/, ''))}" aria-label="Zadzwoń ${esc(d.telefon)}">${ik('tel')}${o.url ? '' : esc(d.telefon)}</a>` : ''}${o.znalezione && !o.odpada ? '<button class="drugi" data-a="zostaw">Do moich</button>' : `<button class="kw" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button>`}<button class="drugi" data-a="odpada">${o.odpada ? 'Przywróć' : 'Odpada'}</button></div>`;
 }
 function rysujSzczegoly() {
   const o = znajdz(otwarte); if (!o?.d) return zamknijSzczegoly(); const h = szczegolyHTML(o); if (el.szcz._h === h || document.activeElement?.id === 'notatka' || notT) return;

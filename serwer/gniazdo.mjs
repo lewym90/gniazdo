@@ -11,7 +11,7 @@ import { czytaj, pobierz, linkiZ, portalZ, kluczZ, zTresci, odRynku, BladCzytani
 import { praca, pasuje, uruchomSzukanie } from './szukanie.mjs';
 import zlib from 'node:zlib';
 
-export const WERSJA = '1.2.0';
+export const WERSJA = '1.3.0';
 const PORT = Number(process.env.PORT || 19020);
 const DANE = process.env.GNIAZDO_DANE || './dane';
 const ORIGINS = (process.env.GNIAZDO_ORIGINS || 'https://lewym90.github.io,http://localhost:8767,http://127.0.0.1:8767').split(',');
@@ -205,23 +205,68 @@ function lista(dev) {
 // ---------- samo szuka ofert ----------
 const GONIEC = process.env.GONIEC_URL && process.env.GONIEC_KLUCZ ? { url: process.env.GONIEC_URL.replace(/\/+$/, ''), klucz: process.env.GONIEC_KLUCZ } : null;
 const zlote = (n) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ')} zł`;
+const zm = (x) => x[0].toUpperCase() + x.slice(1);
+// to, czym mieszkanie się wyróżnia; rzeczy zwykłe (pralka, meble) pomijamy
+const ATUTY = [['ogródek', '🌿 ogródek'], ['taras', '☀️ taras'], ['klimatyzacja', '❄️ klimatyzacja'], ['dwupoziomowe', '🪜 dwa poziomy'], ['garaż / miejsce postojowe', '🚗 garaż lub miejsce postojowe'], ['garaż', '🚗 garaż'], ['balkon', '🪴 balkon'], ['loggia', '🪴 loggia'], ['osobna kuchnia', '🍳 osobna kuchnia'], ['winda', '🛗 winda'], ['komórka lokatorska', '📦 komórka lokatorska'], ['piwnica', '📦 piwnica']];
+const kiedyWolne = (od) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(od || ''); if (od === 'zaraz' || m && new Date(od) <= new Date()) return 'od zaraz'; return m ? `od ${Number(m[3])}.${m[2]}.${m[1]}` : null; };
 export function opisWiadomosci(o, d, u) {
-  const k = d.koszty, p = praca(d); const sam = k.skladniki.filter((s) => !s.opcja).every((s) => s.k === 'najem') && !k.dolicz?.length && !k.brak?.length && !k.wCenie?.includes('wszystkie opłaty'); const dol = [k.brak?.length ? 'czynsz (kwoty nie podano)' : '', k.dolicz?.length ? `${k.dolicz.join(', ')} wg zużycia` : ''].filter(Boolean).join(' + ');
-  return [`*${k.razem ? (k.okolo ? 'ok. ' : '') + zlote(k.razem) : 'Bez ceny'}*${dol ? ` + ${dol}` : sam && k.razem ? ' (sam najem, opłat nie podano)' : ''}`, [d.metraz && `${String(d.metraz).replace('.', ',')} m²`, d.pokoje && `${d.pokoje} ${d.pokoje === 1 ? 'pokój' : d.pokoje < 5 ? 'pokoje' : 'pokoi'}`, [d.ulica, d.dzielnica || d.okolica].filter(Boolean).join(', ')].filter(Boolean).join(', '),
-    p?.moc === 2 ? `💻 ${p.co[0].toUpperCase() + p.co.slice(1)}` : p?.moc ? `💻 ${p.co}` : '', p?.firma === 'nie' ? '⚠️ Właściciel nie chce działalności gospodarczej' : '', k.razem > u.budzet ? `${zlote(k.razem - u.budzet)} ponad budżet, może do negocjacji` : '', o.url].filter(Boolean).join('\n');
+  const k = d.koszty, p = praca(d), licza = k.skladniki.filter((s) => !s.opcja), opcje = k.skladniki.filter((s) => s.opcja); const l = [];
+  // 1. miejsce do pracy: najważniejsze, więc na samej górze
+  if (p?.moc === 2) l.push(`💻 *${p.co === 'gabinet' ? 'GABINET LUB POKÓJ DO PRACY' : 'MIEJSCE DO PRACY ZDALNEJ'}* 💻`, `_„${p.cytat.replace(/[_*~]/g, '')}”_`, '');
+  // 2. cena
+  const sam = licza.every((s) => s.k === 'najem') && !k.dolicz?.length && !k.brak?.length && !k.wCenie?.includes('wszystkie opłaty');
+  l.push(k.razem ? `💰 *${k.okolo ? 'ok. ' : ''}${zlote(k.razem)} miesięcznie*` : k.niejasne?.length ? '💰 *Cena w opisie, sprawdź*' : '💰 *Bez ceny*');
+  const dol = [k.brak?.length ? 'czynsz (kwoty nie podano)' : '', k.dolicz?.length ? `${k.dolicz.join(', ')} wg zużycia` : ''].filter(Boolean).join(' oraz ');
+  if (dol) l.push(`plus ${dol}`); else if (sam && k.razem) l.push('sam najem, opłat nie podano');
+  if (k.razem > u.budzet) l.push(`${zlote(k.razem - u.budzet)} ponad budżet, może do negocjacji`);
+  // 3. gdzie i co
+  l.push('', `📍 *${d.ulica || d.okolica || d.dzielnica || 'Kraków'}*${d.dzielnica && (d.ulica || d.okolica) ? `, ${d.dzielnica}` : ''}${d.rynek != null ? ` (${String(d.rynek).replace('.', ',')} km od Rynku)` : ''}`);
+  const pi = d.pietro == null ? null : d.pietro === 0 ? 'parter' : d.pietro === -1 ? 'suterena' : typeof d.pietro === 'string' ? d.pietro : `${d.pietro}. piętro${d.pieter ? ` z ${d.pieter}` : ''}`;
+  l.push(`🏠 ${[d.metraz && `*${String(d.metraz).replace('.', ',')} m²*`, d.pokoje && `${d.pokoje} ${d.pokoje === 1 ? 'pokój' : d.pokoje < 5 ? 'pokoje' : 'pokoi'}`, pi].filter(Boolean).join(', ') || 'szczegóły w ogłoszeniu'}`);
+  const od = kiedyWolne(d.od); if (od) l.push(`🔑 wolne ${od}`);
+  // 4. czym się wyróżnia
+  const parkPlatny = opcje.some((s) => s.k === 'parking') || licza.some((s) => s.k === 'parking'); const at = ATUTY.filter(([n]) => d.udogodnienia.includes(n) && !(parkPlatny && /garaż/.test(n))).map(([, t]) => t).slice(0, 5);
+  if (p?.moc && p.moc < 2) at.unshift(p.moc === 1 ? `💻 ${p.co}` : '💻 jest biurko'); if (p?.firma === 'tak') at.unshift('✅ można prowadzić działalność'); if (d.zwierzeta === 'tak') at.push('🐾 zwierzęta mile widziane');
+  if (at.length) l.push('', '*Wyróżnia się*', ...at); if (p?.firma === 'nie') l.push('', '⚠️ *Właściciel nie chce działalności gospodarczej*');
+  // 5. koszty w skrócie
+  l.push('', '*Koszty*', ...licza.map((s) => `• ${s.nazwa}: ${s.okolo ? 'ok. ' : ''}${zlote(s.kwota)}`), ...opcje.map((s) => `• ${s.nazwa}, ${s.niejasne ? 'osobno' : 'opcjonalnie'}: ${zlote(s.kwota)}`));
+  l.push(`• Kaucja: ${k.kaucja ? k.kaucja.kwota ? zlote(k.kaucja.kwota) : k.kaucja.kwota === 0 ? 'bez kaucji' : 'jest, kwoty nie podano' : 'nie podano'}`, `• Prowizja: ${k.prowizja ? k.prowizja.kwota ? zlote(k.prowizja.kwota) : k.prowizja.kwota === 0 ? 'bez prowizji' : 'jest, kwoty nie podano' : 'nie podano'}`);
+  if (k.niejasne?.length && k.razem) l.push('⚠️ W opisie są jeszcze inne kwoty, zajrzyj'); if (licza.some((s) => s.inna)) l.push(`⚠️ W opisie podano inną cenę najmu: ${zlote(licza.find((s) => s.inna).inna)}`);
+  if (o.url) l.push('', `👉 *${d.portal || 'Ogłoszenie'}*`, o.url); return l.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-async function wyslijWhatsApp(tekst) {
+// zdjęcie do wiadomości: u góry główne w całości, bez przycinania, pod nim pasek z trzema kolejnymi (ffmpeg; bez niego idzie samo główne, jeśli to JPEG)
+const FFMPEG = process.env.GNIAZDO_FFMPEG || 'ffmpeg';
+export function zdjecieDoWiadomosci(pliki, ramka = false) { // niebieska ramka = jest miejsce do pracy
+  pliki = pliki.filter((f) => fs.existsSync(f)).slice(0, 4); if (!pliki.length) return Promise.resolve(null); if (pliki.length < 4) pliki = pliki.slice(0, 1);
+  const maly = (i, n, x) => `[${i}:v]scale=394:296:force_original_aspect_ratio=increase,crop=394:296,setsar=1,format=yuvj420p,pad=${x ? 404 : 394}:296:0:0:white[${n}]`;
+  const f = pliki.length === 4 ? ['[0:v]scale=1202:1100:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p,pad=1202:ih+10:(ow-iw)/2:0:white[a]', maly(1, 'b', 1), maly(2, 'c', 1), maly(3, 'd', 0), '[b][c][d]hstack=inputs=3[p]', '[a][p]vstack=inputs=2[w]'].join(';') : '[0:v]scale=1280:1280:force_original_aspect_ratio=decrease,setsar=1,format=yuvj420p[w]';
+  const caly = ramka ? f + ';[w]pad=iw+48:ih+48:24:24:color=0x1f6fe0[r]' : f;
+  return new Promise((ok) => {
+    const c = [], p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-threads', '1', ...pliki.flatMap((x) => ['-i', x]), '-filter_complex', caly, '-map', ramka ? '[r]' : '[w]', '-frames:v', '1', '-q:v', '4', '-f', 'mjpeg', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] }); const t = setTimeout(() => p.kill('SIGKILL'), 30e3); let byl = false;
+    const kon = (b) => { if (byl) return; byl = true; clearTimeout(t); if (b?.length > 1000) return ok(b); try { const a = fs.readFileSync(pliki[0]); ok(rodzajObrazu(a) === 'image/jpeg' && a.length < 3e6 ? a : null); } catch { ok(null); } };
+    p.stdout.on('data', (x) => c.push(x)); p.on('error', () => kon(null)); p.on('close', (k) => kon(k === 0 ? Buffer.concat(c) : null));
+  });
+}
+async function wyslijWhatsApp(tekst, zdjecie = null) {
   if (!GONIEC) return false;
-  try { const r = await fetch(GONIEC.url + '/wyslij', { method: 'POST', signal: AbortSignal.timeout(20000), headers: { authorization: 'Bearer ' + GONIEC.klucz, 'content-type': 'application/json' }, body: JSON.stringify({ tekst }) }); if (!r.ok) console.log('[whatsapp]', r.status); return r.ok; } catch (e) { console.log('[whatsapp]', e.message); return false; }
+  const proba = async (b) => (await fetch(GONIEC.url + '/wyslij', { method: 'POST', signal: AbortSignal.timeout(60000), headers: { authorization: 'Bearer ' + GONIEC.klucz, 'content-type': 'application/json' }, body: JSON.stringify(b) })).status;
+  try { let s = 0; if (zdjecie) try { s = await proba({ tekst, zdjecie: zdjecie.toString('base64') }); } catch { s = -1; } // Goniec sprzed 1.1.0 nie przyjmie zdjęcia: wtedy sam tekst
+    if (zdjecie && s === -1 && !(await fetch(GONIEC.url + '/zdrowie', { signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false))) return false; if (s !== 200) s = await proba({ tekst }); if (s !== 200) console.log('[whatsapp]', s); return s === 200; } catch (e) { console.log('[whatsapp]', e.message); return false; }
 }
+let nieWczesniej = 0;
 async function powiadom(wszystkiePrzejrzane) {
   if (!ust('szukam.start')) { // pierwsze szukanie: jedna krótka wiadomość zamiast dziesiątek
     if (!wszystkiePrzejrzane || szukanie.czeka()) return; const n = db.prepare('SELECT COUNT(*) n FROM ogloszenia WHERE znalezione = 1 AND odpada = 0').get().n; ustaw('szukam.start', String(teraz())); db.prepare('UPDATE ogloszenia SET powiadomione = 1').run();
-    await wyslijWhatsApp(`Gniazdo przejrzało portale. Pasujących mieszkań na start: ${n}.\nCzekają w aplikacji w zakładce Znalezione. Od teraz piszę tylko o nowych.`); return;
+    await wyslijWhatsApp(`🏠 *Gniazdo przejrzało portale*\n\nPasujących mieszkań na start: *${n}*. Czekają w aplikacji w zakładce Znalezione.\n\nOd teraz piszę tylko o nowych.`); return;
   }
-  const l = db.prepare('SELECT * FROM ogloszenia WHERE znalezione = 1 AND odpada = 0 AND powiadomione = 0 ORDER BY utworzone LIMIT 8').all(); if (!l.length) return; if (!GONIEC) { db.prepare('UPDATE ogloszenia SET powiadomione = 1').run(); return; }
-  const u = szukanie.ustawienia(); const tekst = `${l.length === 1 ? 'Nowe mieszkanie' : `Nowe mieszkania: ${l.length}`}\n\n${l.map((o) => opisWiadomosci(o, J(o.dane), u)).join('\n\n')}`;
-  if (await wyslijWhatsApp(tekst.slice(0, 3900))) for (const o of l) db.prepare('UPDATE ogloszenia SET powiadomione = 1 WHERE id = ?').run(o.id);
+  if (teraz() < nieWczesniej) return; const l = db.prepare('SELECT * FROM ogloszenia WHERE znalezione = 1 AND odpada = 0 AND powiadomione = 0 ORDER BY utworzone').all(); if (!l.length) return; if (!GONIEC) { db.prepare('UPDATE ogloszenia SET powiadomione = 1').run(); return; }
+  // każde mieszkanie to osobna wiadomość; gdy zbierze się ich dużo (np. po przerwie), najpierw te z miejscem do pracy, a reszta czeka w aplikacji
+  const u = szukanie.ustawienia(), oznacz = (o) => db.prepare('UPDATE ogloszenia SET powiadomione = 1 WHERE id = ?').run(o.id); const wg = l.map((o) => ({ o, d: J(o.dane) })).map((x) => ({ ...x, m: praca(x.d)?.moc || 0 })); const wybrane = l.length > 12 ? [...wg].sort((a, b) => b.m - a.m).slice(0, 10) : wg;
+  for (const { o, d, m } of wybrane) {
+    if (!await wyslijWhatsApp(opisWiadomosci(o, d, u).slice(0, 3900), await zdjecieDoWiadomosci(zdjecia(o.id).map((z) => plikZdj(o.id, z.nr)), m === 2))) { nieWczesniej = teraz() + 5 * 60e3; return; }
+    oznacz(o); await spij(2500);
+  }
+  if (wybrane.length < l.length) { await wyslijWhatsApp(`Nowych mieszkań jest więcej. Pozostałe (${l.length - wybrane.length}) czekają w aplikacji w zakładce Znalezione.`); for (const o of l) oznacz(o); }
 }
 export const szukanie = uruchomSzukanie({ db, ust, ustaw, J, goniec: powiadom,
   znane: (k) => !!db.prepare('SELECT 1 FROM ogloszenia WHERE klucz = ?').get(k),

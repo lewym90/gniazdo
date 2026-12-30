@@ -217,6 +217,7 @@ export function zeStrony(html, url, status = 200) {
   try { b = portal.id === 'otodom' ? otodom(html) : portal.id === 'olx' ? olx(html) : ['gratka', 'morizon'].includes(portal.id) ? gratka(html, url, portal.id) : null; } catch (e) { if (e instanceof BladCzytania) throw e; }
   if (!b) b = ogolny(html, url, portal.id);
   if (!b || (!b.opis && !b.najem)) throw new BladCzytania('nieznane', 'Nie udało się odczytać tej strony.');
+  if (!b.metraz) { const m = /(?<!\d)(\d{2,3})(?:-\d{1,2})?-?m2(?![a-z0-9])/i.exec(new URL(url).pathname); if (m && m[1] >= 12 && m[1] <= 400) b.metraz = Number(m[1]); }
   return { ...zloz(b, portal), aktywne: b.aktywne !== false, zdjecia: [...new Set((b.zdjecia?.length ? b.zdjecia : b.zdjeciaZ || []).filter((x) => typeof x === 'string' && x.startsWith('http')))].slice(0, 30) };
 }
 export async function czytaj(url) { const r = await pobierz(url); return { ...zeStrony(r.html, r.url, r.status), adres: r.url }; }

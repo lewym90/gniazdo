@@ -23,7 +23,7 @@ Instalator dotyka tylko swoich rzeczy (`/opt/gniazdo`, `/var/lib/gniazdo`, `/etc
 
 ## Szukanie
 
-Serwer sam przegląda OLX, Otodom, Gratkę, Morizon, Nieruchomości-online, Domiportę i Adresowo. Pasujące mieszkania trafiają do zakładki „Znalezione”. Kryteria zmienisz przyciskiem pod zakładkami. Powiadomienia na WhatsApp włącza na serwerze polecenie `gniazdo whatsapp` (potrzebny Goniec).
+Serwer sam przegląda OLX, Otodom, Gratkę, Morizon, Nieruchomości-online, Domiportę i Adresowo. Pasujące mieszkania trafiają do zakładki „Znalezione”, skąd przeniesiesz je do „Moje”. Kryteria zmienisz przyciskiem pod zakładkami. Powiadomienia na WhatsApp włącza na serwerze polecenie `gniazdo whatsapp` (potrzebny Goniec).
 
 ## Facebook
 

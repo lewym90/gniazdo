@@ -75,6 +75,11 @@ if ! command -v tesseract >/dev/null || ! grep -qx pol <<<"$(tesseract --list-la
   timeout 600 apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-pol tesseract-ocr-eng </dev/null >/dev/null 2>&1 || echo "UWAGA: nie udało się. Zrzuty z Facebooka nie będą czytane, reszta działa."
 fi
 
+# --- przygotowanie zdjęcia do wiadomości WhatsApp (ffmpeg); doinstalowywane tylko, jeśli go brak ---
+if ! command -v ffmpeg >/dev/null; then
+  timeout 900 apt-get install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null 2>&1 || echo "UWAGA: brak ffmpeg, w wiadomościach będzie samo główne zdjęcie albo żadne."
+fi
+
 # --- kod serwera z GitHuba ---
 echo "Pobieram najnowszą wersję Gniazda z GitHuba..."
 TMP=$(mktemp -d)

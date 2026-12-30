@@ -10,13 +10,13 @@ const OTODOM = (n, u) => `https://www.otodom.pl/pl/wyniki/wynajem/mieszkanie/mal
 const OLX = (n, u) => `https://www.olx.pl/nieruchomosci/mieszkania/wynajem/krakow/?search%5Border%5D=created_at:desc&search%5Bfilter_float_price:to%5D=${u.maks}&search%5Bfilter_float_m:from%5D=${Math.floor(u.metraz)}${n > 1 ? '&page=' + n : ''}`;
 // co ile sprawdzać, ile stron za każdym razem i ile przy pierwszym szukaniu
 export const PORTALE = [
-  { id: 'olx', nazwa: 'OLX', co: 20 * MIN, stron: 1, start: 2, adres: OLX },
-  { id: 'otodom', nazwa: 'Otodom', co: 20 * MIN, stron: 1, start: 2, adres: OTODOM },
-  { id: 'gratka', nazwa: 'Gratka', co: GODZ, stron: 1, start: 1, adres: () => 'https://gratka.pl/nieruchomosci/mieszkania/krakow/wynajem' },
-  { id: 'morizon', nazwa: 'Morizon', co: GODZ, stron: 2, start: 2, adres: (n) => 'https://www.morizon.pl/do-wynajecia/mieszkania/krakow/' + (n > 1 ? '?page=' + n : '') },
-  { id: 'nonline', nazwa: 'Nieruchomości-online', co: GODZ, stron: 2, start: 2, adres: (n) => 'https://krakow.nieruchomosci-online.pl/mieszkania,wynajem/' + (n > 1 ? '?p=' + n : '') },
-  { id: 'domiporta', nazwa: 'Domiporta', co: GODZ, stron: 2, start: 2, adres: (n) => 'https://www.domiporta.pl/mieszkanie/wynajme/malopolskie/krakow' + (n > 1 ? '?PageNumber=' + n : '') },
-  { id: 'adresowo', nazwa: 'Adresowo', co: GODZ, stron: 2, start: 2, adres: (n) => 'https://adresowo.pl/mieszkania-wynajem/krakow/' + (n > 1 ? '_l' + n : '') },
+  { id: 'olx', nazwa: 'OLX', co: 10 * MIN, stron: 1, start: 2, adres: OLX },
+  { id: 'otodom', nazwa: 'Otodom', co: 10 * MIN, stron: 1, start: 2, adres: OTODOM },
+  { id: 'gratka', nazwa: 'Gratka', co: 30 * MIN, stron: 1, start: 1, adres: () => 'https://gratka.pl/nieruchomosci/mieszkania/krakow/wynajem' },
+  { id: 'morizon', nazwa: 'Morizon', co: 30 * MIN, stron: 2, start: 2, adres: (n) => 'https://www.morizon.pl/do-wynajecia/mieszkania/krakow/' + (n > 1 ? '?page=' + n : '') },
+  { id: 'nonline', nazwa: 'Nieruchomości-online', co: 30 * MIN, stron: 2, start: 2, adres: (n) => 'https://krakow.nieruchomosci-online.pl/mieszkania,wynajem/' + (n > 1 ? '?p=' + n : '') },
+  { id: 'domiporta', nazwa: 'Domiporta', co: 30 * MIN, stron: 2, start: 2, adres: (n) => 'https://www.domiporta.pl/mieszkanie/wynajme/malopolskie/krakow' + (n > 1 ? '?PageNumber=' + n : '') },
+  { id: 'adresowo', nazwa: 'Adresowo', co: 30 * MIN, stron: 2, start: 2, adres: (n) => 'https://adresowo.pl/mieszkania-wynajem/krakow/' + (n > 1 ? '_l' + n : '') },
 ];
 
 // ---------- lista wyników → [{ url, cena, metraz, tytul }] ----------
@@ -103,12 +103,12 @@ export function uruchomSzukanie({ db, ust, ustaw, J, dodaj, znane, goniec }) {
     }
     return true;
   }
-  let zajety = false, ostWiad = Date.now();
+  let zajety = false;
   async function krok() {
     if (zajety || !ustawienia().wl) return; zajety = true;
     try {
       const g = godzina(), s = stany(); const p = g >= 6 && g < 23 ? PORTALE.find((q) => (s[q.id]?.nast || 0) <= Date.now() && (s[q.id]?.pauza || 0) <= Date.now()) : null;
-      if (p) await przejrzyj(p); else if (!await nastepne() || (ust('szukam.start') && Date.now() - ostWiad > 10 * MIN)) { ostWiad = Date.now(); if (g >= 6 && g < 23) await goniec(PORTALE.every((q) => s[q.id]?.nast)); }
+      if (p) await przejrzyj(p); else if (!await nastepne() || ust('szukam.start')) { if (g >= 6 && g < 23) await goniec(PORTALE.every((q) => s[q.id]?.nast)); }
     } catch (e) { console.error('[szukanie]', e); } finally { zajety = false; }
   }
   function tik() { krok().finally(() => setTimeout(tik, czeka() ? 3000 + Math.random() * 2000 : 15000).unref()); }
