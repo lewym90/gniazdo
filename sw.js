@@ -1,5 +1,5 @@
 // Gniazdo — service worker: aplikacja działa od razu i bez sieci (sama strona; ogłoszenia przychodzą z serwera).
-const WERSJA = '1.3.2';
+const WERSJA = '1.4.0';
 const CACHE = 'gniazdo-' + WERSJA;
 const PLIKI = ['./', 'index.html', 'css/app.css?v=' + WERSJA, 'js/app.js?v=' + WERSJA, 'manifest.webmanifest',
   'fonty/latin.woff2', 'fonty/latin-ext.woff2', 'ikony/ikona-32.png', 'ikony/ikona-180.png', 'ikony/ikona-192.png', 'ikony/ikona-512.png'];

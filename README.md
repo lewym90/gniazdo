@@ -1,6 +1,6 @@
 # Gniazdo
 
-Wklejasz link do ogłoszenia mieszkania (Otodom, OLX, Gratka, Morizon, Nieruchomości-online, Domiporta, Adresowo, Facebook i inne), a Gniazdo czyta je
+Wklejasz link do ogłoszenia mieszkania albo domu, na wynajem lub sprzedaż (Otodom, OLX, Gratka, Morizon, Nieruchomości-online, Domiporta, Adresowo, Facebook i inne), a Gniazdo czyta je
 w całości i pokazuje na jednej liście: zdjęcia, pełne koszty z rozbiciem, położenie, metraż oraz resztę danych. Użytek domowy, na czas szukania mieszkania.
 
 - Aplikacja: https://lewym90.github.io/gniazdo/ (iPhone: Safari → Udostępnij → „Do ekranu początkowego”)
@@ -23,7 +23,7 @@ Instalator dotyka tylko swoich rzeczy (`/opt/gniazdo`, `/var/lib/gniazdo`, `/etc
 
 ## Szukanie
 
-Serwer sam przegląda OLX, Otodom, Gratkę, Morizon, Nieruchomości-online, Domiportę i Adresowo. Pasujące mieszkania trafiają do zakładki „Znalezione”, skąd przeniesiesz je do „Moje”. Kryteria zmienisz przyciskiem pod zakładkami. Powiadomienia na WhatsApp włącza na serwerze polecenie `gniazdo whatsapp` (potrzebny Goniec).
+Serwer sam przegląda OLX, Otodom, Gratkę, Morizon, Nieruchomości-online, Domiportę i Adresowo. Pasujące mieszkania trafiają do zakładki „Znalezione”, skąd przeniesiesz je do „Moje”. Są dwa działy: Najem i Zakup, każdy z mieszkaniami i domami oraz własnymi kryteriami („Zmień” pod zakładkami). Powiadomienia na WhatsApp (tylko o mieszkaniach na wynajem) włącza na serwerze polecenie `gniazdo whatsapp` (potrzebny Goniec).
 
 ## Facebook
 
