@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.1.0';
+const WERSJA = '1.1.1';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -84,16 +84,17 @@ function wstazki(o, pelne) {
   for (const u of o.d?.uwagi || []) w.push(['', u]);
   return w.map(([k, t]) => `<p class="wstazka ${k}">${esc(t)}</p>`).join('');
 }
+const NA = { Otodom: 'Otodom', OLX: 'OLX', Gratka: 'Gratce', Morizon: 'Morizonie', Domiporta: 'Domiporcie', Facebook: 'Facebooku', Adresowo: 'Adresowie', 'Nieruchomości-online': 'Nieruchomości-online' };
 function kartaHTML(o) {
   if (o.stan === 'czyta') return `<div class="foto"></div><div class="tresc-karty"><p>Czytam ogłoszenie, ${esc(o.portal.nazwa)}…</p><div class="kreska" style="width:55%"></div><div class="kreska" style="width:80%"></div></div>`;
   if (!o.d) {
     const fb = o.portal.id === 'facebook', nie = o.stan === 'blad', otw = `<a class="zwykly" href="${esc(o.url)}" target="_blank" rel="noopener">${fb ? 'Otwórz post' : 'Otwórz ogłoszenie'}</a>`;
-    return `<div class="do-uzup"><h2>${nie ? `Tego ogłoszenia nie ma już na ${esc(o.portal.nazwa)}` : fb || !o.url ? 'Dodaj treść posta z Facebooka' : 'Nie udało się odczytać ogłoszenia'}</h2>${nie ? '' : `<p>${!o.url ? esc(o.blad) : fb ? 'Facebook pokazuje ogłoszenia tylko zalogowanym. Zrób zrzut ekranu posta albo skopiuj jego tekst, a Gniazdo wyciągnie z niego ceny, metraż oraz adres.' : `${esc(o.blad)} Spróbuj ponownie albo wklej samą treść.`}</p>`}
+    return `<div class="do-uzup"><h2>${nie ? NA[o.portal.nazwa] ? `Tego ogłoszenia nie ma już na ${NA[o.portal.nazwa]}` : 'Tego ogłoszenia już nie ma' : fb || !o.url ? 'Dodaj treść posta z Facebooka' : 'Nie udało się odczytać ogłoszenia'}</h2>${nie ? '' : `<p>${!o.url ? esc(o.blad) : fb ? 'Facebook pokazuje ogłoszenia tylko zalogowanym. Zrób zrzut ekranu posta albo skopiuj jego tekst, a Gniazdo wyciągnie z niego ceny, metraż oraz adres.' : `${esc(o.blad)} Spróbuj ponownie albo wklej samą treść.`}</p>`}
       <div class="rzad">${nie ? '' : `${fb || !o.url ? '<button class="drugi" data-a="zrzuty">Dodaj zrzuty</button>' : ''}<button class="${fb || !o.url ? 'zwykly' : 'drugi'}" data-a="tresc">Wklej tekst</button>`}${nie || !o.url ? '' : otw}${nie || fb || !o.url ? '' : '<button class="zwykly" data-a="odswiez">Spróbuj ponownie</button>'}<button class="zwykly" data-a="usun">Usuń</button></div></div>`;
   }
   const d = o.d, k = d.koszty, sk = skladniki(k); const cech = [];
   const w = wolneOd(d.od); if (w) cech.push(`<span>${esc(w)}</span>`); if (d.zwierzeta) cech.push(d.zwierzeta === 'tak' ? '<span class="tak">zwierzęta mile widziane</span>' : d.zwierzeta === 'nie' ? '<span class="nie">bez zwierząt</span>' : '<span>zwierzęta do uzgodnienia</span>'); if (d.kto) cech.push(`<span>${esc(d.kto)}</span>`);
-  return `<div class="foto">${fotoHTML(o)}<span class="portal">${esc(o.portal.nazwa)}</span><button class="serce" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button></div>
+  return `<div class="foto">${fotoHTML(o)}${o.url ? `<a class="portal idz" href="${esc(o.url)}" target="_blank" rel="noopener" aria-label="Otwórz ogłoszenie, ${esc(o.portal.nazwa)}">${NA[o.portal.nazwa] ? `Otwórz na ${NA[o.portal.nazwa]}` : 'Otwórz ogłoszenie'}${ik('dalej')}</a>` : `<span class="portal">${esc(o.portal.nazwa)}</span>`}<button class="serce" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button></div>
     <div class="tresc-karty"><div class="cena">${k.razem ? `<strong>${k.okolo ? 'ok. ' : ''}${zl(k.razem)}</strong><span>${tylkoNajem(k) ? 'sam najem, opłat nie podano' : dolicz(k) || 'miesięcznie'}</span>` : '<strong>Bez ceny</strong>'}</div>
     ${sk.length > 1 ? `${pasek(sk)}<div class="skladniki">${sk.map((s) => `<span><i class="s-${s.g}"></i>${s.nazwa} ${licz(s.kwota)}</span>`).join('')}</div>` : ''}
     <div class="gdzie"><h2>${esc(miejsce(d))}</h2><p>${esc([podmiejsce(d), d.rynek != null ? `${licz(d.rynek, 1)}${NB}km od Rynku` : ''].filter(Boolean).join(', '))}</p></div>
@@ -126,7 +127,7 @@ document.addEventListener('scroll', (e) => { const t = e.target; if (!t.classLis
 const przesun = (b, k) => { const t = $('.tasma', b.parentElement); t.scrollBy({ left: k * t.clientWidth, behavior: 'smooth' }); };
 
 for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
-  const x = e.target.closest('.karta'); if (!x) return; const o = znajdz(x.dataset.id); if (!o) return; const b = e.target.closest('[data-a]'); const a = b?.dataset.a;
+  if (e.target.closest('a[href]')) return; const x = e.target.closest('.karta'); if (!x) return; const o = znajdz(x.dataset.id); if (!o) return; const b = e.target.closest('[data-a]'); const a = b?.dataset.a;
   if (a === 'ulub') return zmien(o, { ulubione: !o.ulubione }); if (a === 'dalej') return przesun(b, 1); if (a === 'wstecz') return przesun(b, -1);
   if (a === 'zrzuty') return arkuszZrzutow(o); if (a === 'tresc') return arkuszTresci(o); if (a === 'odswiez') return odswiez(o); if (a === 'usun') return usun(o, b); if (o.d) otworz(o.id);
 });

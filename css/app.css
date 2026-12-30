@@ -53,7 +53,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .brak-foto { height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; color: var(--cichy); } .brak-foto svg { width: 38px; height: 38px; stroke-width: 1.3; }
 .serce { position: absolute; right: 10px; top: 10px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .93); color: #10233f; transition: transform .2s var(--wyj); } .serce:active { transform: scale(.86); }
 [aria-pressed=true] > svg { fill: #c5362c; stroke: #c5362c; }
-.portal, .licznik { position: absolute; bottom: 10px; background: rgb(12 26 48 / .78); color: #fff; font-size: 13px; font-weight: 600; border-radius: 9px; padding: 4px 9px; pointer-events: none; } .portal { left: 10px; } .licznik { right: 10px; font-variant-numeric: tabular-nums; }
+.portal, .licznik { position: absolute; bottom: 10px; background: rgb(12 26 48 / .78); color: #fff; font-size: 13px; font-weight: 600; border-radius: 9px; padding: 4px 9px; pointer-events: none; } .portal { left: 10px; } .portal.idz { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 10px 0 14px; border-radius: 13px; font-size: 15px; background: #fff; color: #1953a8; text-decoration: none; pointer-events: auto; } .portal.idz svg { width: 18px; height: 18px; } .licznik { right: 10px; font-variant-numeric: tabular-nums; }
 .strzalka { display: none; }
 .tresc-karty { padding: 15px 18px 18px; }
 .cena { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 9px; } .cena strong { font-size: 30px; font-weight: 750; letter-spacing: -.035em; line-height: 1.1; font-variant-numeric: tabular-nums; } .cena span { color: var(--cichy); font-size: 15px; }

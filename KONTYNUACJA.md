@@ -17,3 +17,4 @@
 ## Stan
 - 1.0.0: pierwsza wersja, sprawdzona na ok. 70 prawdziwych ogłoszeniach z Krakowa.
 - 1.1.0: zrzuty z Facebooka, tekst posta prosto ze schowka, dokładniejsze koszty (dwie próby na nowych ogłoszeniach: 93%, potem 118 ze 123 poprawnych sum przed poprawkami), zawsze jasna mapa. Po zmianie wersji serwer sam czyta zapisane ogłoszenia od nowa.
+- 1.1.1: przycisk „Otwórz na…” prosto na karcie.
