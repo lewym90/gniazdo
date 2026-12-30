@@ -4,7 +4,7 @@ const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.ssli
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
 const UA = navigator.userAgent, IOS = /iP(hone|ad|od)/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
-const el = { log: $('#logowanie'), app: $('#aplikacja'), lista: $('#lista'), pusto: $('#pusto'), mapaW: $('#mapa-widok'), mapaK: $('#mapa-karta'), szcz: $('#szczegoly'), ark: $('#arkusz'), gal: $('#galeria'), toast: $('#toast'), plik: $('#plik') };
+const el = { log: $('#logowanie'), app: $('#aplikacja'), lista: $('#lista'), pomoc: $('#pomoc'), pusto: $('#pusto'), mapaW: $('#mapa-widok'), mapaK: $('#mapa-karta'), szcz: $('#szczegoly'), ark: $('#arkusz'), gal: $('#galeria'), toast: $('#toast'), plik: $('#plik') };
 
 let token = pam.get('token'), dane = [], zakladka = 'wszystkie', kolejnosc = pam.get('kolejnosc') || 'nowe', widok = 'lista', otwarte = null, wybranyPin = null, wczytane = false;
 try { dane = JSON.parse(pam.get('dane') || '[]'); } catch { /* */ }
@@ -44,22 +44,31 @@ async function api(s, { method = 'GET', body, raw } = {}) {
   let r; try { r = await fetch(API + s, { method, body: raw || (body ? JSON.stringify(body) : undefined), headers: { ...(raw ? { 'content-type': 'application/octet-stream' } : { 'content-type': 'application/json' }), ...(token ? { authorization: 'Bearer ' + token } : {}) } }); } catch { throw new Error('Nie ma połączenia z serwerem.'); }
   const j = await r.json().catch(() => ({})); if (r.status === 401 && s !== '/polacz') { wyloguj(); throw new Error('Wpisz hasło jeszcze raz.'); } if (!r.ok) throw new Error(j.blad || `Serwer zgłosił błąd (${r.status}).`); return j;
 }
-let odliczanie, trwa = false;
-async function wczytaj() {
-  if (!token || trwa) return; trwa = true; clearTimeout(odliczanie);
-  try { dane = (await api('/ogloszenia')).ogloszenia; wczytane = true; const s = JSON.stringify(dane); if (s.length < 2.5e6) pam.set('dane', s); rysuj(); } catch (e) { if (!wczytane && token) { wczytane = true; rysuj(); toast(e.message); } }
-  finally { trwa = false; clearTimeout(odliczanie); if (token) odliczanie = setTimeout(() => document.hidden ? null : wczytaj(), dane.some((o) => o.stan === 'czyta' || o.zdjeciaWToku) ? 1500 : 15000); }
+let odliczanie, trwa = null, jeszczeRaz = false, zmiany = 0;
+async function pobierzDane() {
+  const z = zmiany;
+  try {
+    const l = (await api('/ogloszenia')).ogloszenia; if (!token) return;
+    if (z !== zmiany) { jeszczeRaz = true; await new Promise((r) => setTimeout(r, 250)); return; } // odpowiedź sprzed zmiany – pobierz świeżą
+    dane = l; wczytane = true; const s = JSON.stringify(dane); if (s.length < 2.5e6) pam.set('dane', s); rysuj();
+  } catch (e) { if (!wczytane && token) { wczytane = true; rysuj(); toast(e.message); } }
+}
+// jedno pobieranie naraz; prośba w trakcie dokłada następne, świeże
+function wczytaj() {
+  if (!token) return Promise.resolve(); if (trwa) { jeszczeRaz = true; return trwa; } clearTimeout(odliczanie);
+  return trwa = (async () => { do { jeszczeRaz = false; await pobierzDane(); } while (jeszczeRaz && token); })().finally(() => { trwa = null; if (token) odliczanie = setTimeout(() => document.hidden ? null : wczytaj(), dane.some((o) => o.stan === 'czyta' || o.zdjeciaWToku) ? 1500 : 15000); });
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wczytaj(); });
 const znajdz = (id) => dane.find((o) => o.id === id);
-async function zmien(o, zm) { Object.assign(o, zm); rysuj(); try { await api('/ogloszenia/' + o.id, { method: 'POST', body: zm }); } catch (e) { toast(e.message); wczytaj(); } }
+async function wyslij(sciezka, opt) { zmiany++; try { return await api(sciezka, opt); } finally { zmiany++; } }
+async function zmien(o, zm, cicho) { Object.assign(o, zm); if (!cicho) rysuj(); else if (widok === 'lista') rysujListe(); try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: zm }); } catch (e) { toast(e.message); wczytaj(); } }
 
 // ---------- lista ----------
 const wZakladce = { wszystkie: (o) => !o.odpada, ulubione: (o) => o.ulubione && !o.odpada, odpadly: (o) => o.odpada };
 function widoczne() {
   const l = dane.filter(wZakladce[zakladka]); const n = (v) => v == null ? Infinity : v; const pierw = (o) => o.d ? 1 : 0;
   const por = { nowe: () => 0, tanie: (a, b) => n(a.d?.koszty.razem) - n(b.d?.koszty.razem), duze: (a, b) => (b.d?.metraz || 0) - (a.d?.metraz || 0), blisko: (a, b) => n(a.d?.rynek) - n(b.d?.rynek) }[kolejnosc];
-  return l.map((o, i) => [o, i]).sort(([a, i], [b, j]) => pierw(a) - pierw(b) || por(a.d ? a : b, b.d ? b : a) || i - j).map(([o]) => o);
+  return l.map((o, i) => [o, i]).sort(([a, i], [b, j]) => pierw(a) - pierw(b) || (a.d && b.d ? por(a, b) : 0) || i - j).map(([o]) => o);
 }
 function fotoHTML(o, ile = 10) {
   const z = zdj(o); const alt = esc(`Zdjęcie mieszkania, ${miejsce(o.d)}`);
@@ -77,9 +86,9 @@ function wstazki(o, pelne) {
 function kartaHTML(o) {
   if (o.stan === 'czyta') return `<div class="foto"></div><div class="tresc-karty"><p>Czytam ogłoszenie, ${esc(o.portal.nazwa)}…</p><div class="kreska" style="width:55%"></div><div class="kreska" style="width:80%"></div></div>`;
   if (!o.d) {
-    const fb = o.portal.id === 'facebook', nie = o.stan === 'blad';
-    return `<div class="do-uzup"><h2>${nie ? 'To ogłoszenie już zniknęło' : fb ? 'Wklej treść posta z Facebooka' : 'Trzeba pomóc z tym ogłoszeniem'}</h2><p>${nie ? esc(o.blad) : fb ? 'Facebook pokazuje ogłoszenia tylko zalogowanym. Skopiuj tekst posta i wklej go tutaj, a Gniazdo wyciągnie z niego ceny, metraż oraz adres.' : `${esc(o.blad)} Spróbuj ponownie albo wklej samą treść.`}</p><p class="link">${esc(o.url?.replace(/^https?:\/\/(www\.)?/, ''))}</p>
-      <div class="rzad">${nie ? '' : `<button class="drugi" data-a="tresc">Wklej treść</button>`}${nie || fb ? '' : '<button class="zwykly" data-a="odswiez">Spróbuj ponownie</button>'}<button class="zwykly" data-a="usun">Usuń</button></div></div>`;
+    const fb = o.portal.id === 'facebook', nie = o.stan === 'blad', otw = `<a class="zwykly" href="${esc(o.url)}" target="_blank" rel="noopener">${fb ? 'Otwórz post' : 'Otwórz ogłoszenie'}</a>`;
+    return `<div class="do-uzup"><h2>${nie ? `Tego ogłoszenia nie ma już na ${esc(o.portal.nazwa)}` : fb ? 'Wklej treść posta z Facebooka' : 'Nie udało się odczytać ogłoszenia'}</h2>${nie ? '' : `<p>${fb ? 'Facebook pokazuje ogłoszenia tylko zalogowanym. Skopiuj tekst posta, a Gniazdo wyciągnie z niego ceny, metraż oraz adres.' : `${esc(o.blad)} Spróbuj ponownie albo wklej samą treść.`}</p>`}
+      <div class="rzad">${nie ? '' : '<button class="drugi" data-a="tresc">Wklej treść</button>'}${nie ? '' : otw}${nie || fb ? '' : '<button class="zwykly" data-a="odswiez">Spróbuj ponownie</button>'}<button class="zwykly" data-a="usun">Usuń</button></div></div>`;
   }
   const d = o.d, k = d.koszty, sk = skladniki(k); const cech = [];
   const w = wolneOd(d.od); if (w) cech.push(`<span>${esc(w)}</span>`); if (d.zwierzeta) cech.push(d.zwierzeta === 'tak' ? '<span class="tak">zwierzęta mile widziane</span>' : d.zwierzeta === 'nie' ? '<span class="nie">bez zwierząt</span>' : '<span>zwierzęta do uzgodnienia</span>'); if (d.kto) cech.push(`<span>${esc(d.kto)}</span>`);
@@ -91,108 +100,118 @@ function kartaHTML(o) {
     ${cech.length ? `<div class="cechy">${cech.join('')}</div>` : ''}${wstazki(o)}${o.notatka ? `<p class="notka">${esc(o.notatka)}</p>` : ''}</div>`;
 }
 let pierwsze = true;
-function rysujListe() {
-  const l = widoczne(); const stare = new Map([...el.lista.children].map((x) => [x.dataset.id, x])); let poprz = null;
+const doPomocy = (o) => !o.d && o.stan !== 'czyta';
+function rysujListe() { const l = widoczne(); ukladaj(el.pomoc, l.filter(doPomocy)); ukladaj(el.lista, l.filter((o) => !doPomocy(o))); if (l.length) pierwsze = false; }
+function ukladaj(gdzie, l) {
+  const stare = new Map([...gdzie.children].map((x) => [x.dataset.id, x])); let poprz = null;
   for (const o of l) {
     let x = stare.get(o.id); const h = kartaHTML(o);
     if (!x) { x = document.createElement('article'); x.dataset.id = o.id; x.className = 'karta' + (pierwsze ? '' : ' nowa'); }
     x.classList.toggle('czyta', o.stan === 'czyta'); x.classList.toggle('znikla', !!o.znikla);
     if (x._h !== h) { const t = $('.tasma', x)?.scrollLeft || 0; x.innerHTML = h; x._h = h; const t2 = $('.tasma', x); if (t && t2) t2.scrollLeft = t; }
-    stare.delete(o.id); const cel = poprz ? poprz.nextSibling : el.lista.firstChild; if (x !== cel) el.lista.insertBefore(x, cel); poprz = x;
+    stare.delete(o.id); const cel = poprz ? poprz.nextSibling : gdzie.firstChild; if (x !== cel) gdzie.insertBefore(x, cel); poprz = x;
   }
-  for (const x of stare.values()) x.remove(); if (l.length) pierwsze = false;
+  for (const x of stare.values()) x.remove();
 }
 function rysuj() {
   if (!token) return;
   for (const b of document.querySelectorAll('[data-z]')) { b.setAttribute('aria-selected', b.dataset.z === zakladka); $('b', b).textContent = dane.filter(wZakladce[b.dataset.z]).length || ''; }
-  const mapa = widok === 'mapa'; el.mapaW.hidden = !mapa; el.lista.hidden = mapa; const puste = !mapa && wczytane && !widoczne().length; el.pusto.hidden = !puste; $('.kolejnosc').hidden = mapa || !dane.length; $('#filtry').hidden = !dane.length;
-  if (puste) el.pusto.innerHTML = dane.length ? `<p>${zakladka === 'ulubione' ? 'Dotknij serca na zdjęciu mieszkania, a trafi tutaj.' : zakladka === 'odpadly' ? 'Tu trafią mieszkania, które odrzucicie.' : 'Wszystkie zapisane mieszkania są w zakładce Odpadły.'}</p>`
-    : '<img src="ikony/ikona-192.png" alt=""><h2>Dodajcie pierwsze mieszkanie</h2><ol><li>W ogłoszeniu wybierz Udostępnij, a potem Kopiuj link.</li><li>Wróć tutaj i dodaj link.</li><li>Możesz wkleić kilka linków naraz.</li></ol>';
+  const mapa = widok === 'mapa'; el.mapaW.hidden = !mapa; el.lista.hidden = el.pomoc.hidden = mapa; const puste = !mapa && wczytane && !widoczne().length; el.pusto.hidden = !puste; $('.kolejnosc').hidden = mapa || !dane.length; $('#filtry').hidden = !dane.length;
+  if (puste) el.pusto.innerHTML = dane.length ? `<p>${zakladka === 'ulubione' ? 'Dotknij serca na zdjęciu mieszkania, a trafi tutaj.' : zakladka === 'odpadly' ? 'Tu trafią mieszkania, które odrzucisz.' : 'Wszystkie zapisane mieszkania są w zakładce Odpadły.'}</p>`
+    : `<img src="ikony/ikona-192.png" alt=""><h2>Dodaj pierwsze mieszkanie</h2><ol><li>W ogłoszeniu wybierz Udostępnij, a potem Kopiuj link.</li><li>${matchMedia('(min-width:900px)').matches ? 'Wklej link w pole u góry' : 'Wróć tutaj i dotknij Wklej link'}. Może być kilka linków naraz.</li></ol>`;
   if (mapa) rysujMape(); else rysujListe(); if (otwarte) rysujSzczegoly();
 }
 document.addEventListener('scroll', (e) => { const t = e.target; if (!t.classList?.contains('tasma')) return; const n = Math.round(t.scrollLeft / t.clientWidth), f = t.parentElement, l = $('.licznik', f); if (l) l.textContent = `${n + 1}/${l.textContent.split('/')[1]}`; const a = $('.strzalka.l', f), b = $('.strzalka.p', f); if (a) a.hidden = n === 0; if (b) b.hidden = n >= t.children.length - 1; }, true);
 const przesun = (b, k) => { const t = $('.tasma', b.parentElement); t.scrollBy({ left: k * t.clientWidth, behavior: 'smooth' }); };
 
-el.lista.addEventListener('click', (e) => {
+for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
   const x = e.target.closest('.karta'); if (!x) return; const o = znajdz(x.dataset.id); if (!o) return; const b = e.target.closest('[data-a]'); const a = b?.dataset.a;
   if (a === 'ulub') return zmien(o, { ulubione: !o.ulubione }); if (a === 'dalej') return przesun(b, 1); if (a === 'wstecz') return przesun(b, -1);
   if (a === 'tresc') return arkuszTresci(o); if (a === 'odswiez') return odswiez(o); if (a === 'usun') return usun(o, b); if (o.d) otworz(o.id);
 });
 async function odswiez(o) { try { await api(`/ogloszenia/${o.id}/odswiez`, { method: 'POST' }); if (o.d) toast('Sprawdzam ogłoszenie jeszcze raz.'); else o.stan = 'czyta'; rysuj(); setTimeout(wczytaj, 1200); } catch (e) { toast(e.message); } }
 async function usun(o, b) {
-  if (b && !b.dataset.pewne) { b.dataset.pewne = 1; b.textContent = 'Na pewno usunąć?'; b.classList.add('zly'); return; }
-  zamknijSzczegoly(); dane = dane.filter((x) => x !== o); rysuj(); try { await api('/ogloszenia/' + o.id, { method: 'DELETE' }); toast('Usunięte.'); } catch (e) { toast(e.message); wczytaj(); }
+  if (b && !b.dataset.pewne) { b.dataset.pewne = 1; b.textContent = 'Na pewno usunąć?'; b.classList.add('zly'); setTimeout(() => { delete b.dataset.pewne; b.textContent = 'Usuń'; b.classList.remove('zly'); }, 4000); return; }
+  zamknijSzczegoly(); dane = dane.filter((x) => x !== o); rysuj(); try { await wyslij('/ogloszenia/' + o.id, { method: 'DELETE' }); toast('Usunięte.'); } catch (e) { toast(e.message); wczytaj(); }
 }
 
 // ---------- szczegóły ----------
 const NAZWY = { najem: 'Najem', adm: 'Czynsz administracyjny' };
-function pozHTML(s) { const ma = s.cytat || s.uwaga; return `<div class="poz ${s.opcja ? 'opcja' : ''}"><div><span>${s.opcja ? '' : `<i class="s-${grupa(s.k)}"></i>`}${esc(s.nazwa || NAZWY[s.k])}</span><b>${s.okolo ? 'ok. ' : ''}${zl(s.kwota, 2)}</b></div>${s.z === 'reka' ? '<small>Wpisane przez Was</small>' : ma ? `<small>${s.uwaga ? esc(s.uwaga) + ' ' : ''}${s.cytat && !s.uwaga?.startsWith('W opisie') ? `„${esc(s.cytat)}”` : ''}</small>` : ''}</div>`; }
+const wnosi = (c, kw) => c && c.replace(/[\d\s.,:;–-]|zł\w*|pln|miesi\p{L}*|kaucja|zwrotna|zabezpieczając\p{L}*|czynsz|najmu|administracyjny|miejsce|postojowe|parkingowe|opcjonaln\p{L}*|opłata|\bok\b|[()/•*]/giu, '').length > 6;
+function pozHTML(s) { const cyt = wnosi(s.cytat) ? s.cytat : ''; const ma = cyt || s.uwaga; return `<div class="poz ${s.opcja ? 'opcja' : ''}"><div><span>${s.opcja ? '' : `<i class="s-${grupa(s.k)}"></i>`}${esc(s.nazwa || NAZWY[s.k])}</span><b>${s.okolo ? 'ok. ' : ''}${zl(s.kwota, 2)}</b></div>${s.z === 'reka' ? '<small>Wpisane ręcznie</small>' : ma ? `<small>${s.uwaga ? esc(s.uwaga) + ' ' : ''}${cyt && !s.uwaga?.startsWith('W opisie') ? `„${esc(cyt)}”` : ''}</small>` : ''}</div>`; }
 function szczegolyHTML(o) {
   const d = o.d, k = d.koszty, sk = skladniki(k), licza = k.skladniki.filter((s) => !s.opcja), opcje = k.skladniki.filter((s) => s.opcja);
   const mapa = d.lat ? (IOS ? `https://maps.apple.com/?ll=${d.lat},${d.lon}&q=${encodeURIComponent(miejsce(d))}` : `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}`) : null;
   const f = [['Metraż', d.metraz && `${licz(d.metraz, 2)}${NB}m²`], ['Pokoje', d.pokoje], ['Piętro', pietro(d)], ['Wolne', wolneOd(d.od)], ['Zwierzęta', { tak: 'mile widziane', nie: 'nie', 'do uzgodnienia': 'do uzgodnienia' }[d.zwierzeta]], ['Wystawia', d.kto], ...Object.entries(d.par || {})].filter(([, v]) => v);
+  const udog = (d.udogodnienia || []).filter((x) => !(d.par?.Parking && /garaż|postojow/.test(x)));
+  const gl = (x) => (x || '').toLowerCase().replace(/[^\p{L}\d]/gu, ''); const [l1, ...rl] = (d.opis || '').split('\n'); const opis = d.tytul && gl(l1).length > 8 && (gl(d.tytul).startsWith(gl(l1).slice(0, 40)) || gl(l1).startsWith(gl(d.tytul).slice(0, 40))) && l1.length < d.tytul.length + 25 ? rl.join('\n').trim() : d.opis;
   const pr = k.prowizja, prTxt = pr ? pr.kwota == null ? 'jest, kwoty nie podano' : pr.kwota ? zl(pr.kwota, 2) : 'bez prowizji' : 'nie podano';
-  return `<button class="okragly zamknij" data-a="zamknij" aria-label="Zamknij">${ik('x')}</button><div class="przewin" tabindex="-1" autofocus><div class="uklad"><div class="lewa"><div class="foto">${fotoHTML(o, 40)}</div></div><div class="prawa"><div class="wnetrze">
+  return `<button class="okragly zamknij" data-a="zamknij" aria-label="Zamknij">${ik('x')}</button><div class="przewin" tabindex="-1"><div class="uklad"><div class="lewa"><div class="foto">${fotoHTML(o, 40)}</div></div><div class="prawa" tabindex="-1"><div class="wnetrze">
     <div class="naglowek"><h2>${esc(miejsce(d))}</h2><p>${esc([podmiejsce(d), d.rynek != null ? `${licz(d.rynek, 1)} km od Rynku w linii prostej` : ''].filter(Boolean).join(', '))}</p>${d.tytul ? `<p class="tytul">${esc(d.tytul)}</p>` : ''}${mapa ? `<a href="${mapa}" target="_blank" rel="noopener">Pokaż na mapie${d.przyblizona ? ' (miejsce przybliżone)' : ''}</a>` : ''}${wstazki(o, true)}${(o.toSamo || []).map((x) => `<button class="wstazka info" data-a="skocz" data-id="${x.id}">To samo mieszkanie: ${esc(x.portal)}${x.razem ? ', ' + zl(x.razem) : ''}</button>`).join('')}</div>
     <section><h3>Koszty</h3><div class="rachunek"><div class="suma"><span>Co miesiąc</span><strong>${k.razem ? (k.okolo ? 'ok. ' : '') + zl(k.razem, 2) : 'nie podano'}</strong></div>${sk.length > 1 ? pasek(sk) : ''}${licza.map(pozHTML).join('')}
-      ${k.dolicz?.length ? `<div class="poz"><div><span>Do tego ${esc(polacz(k.dolicz))}</span><b>wg zużycia</b></div></div>` : ''}${k.wCenie?.length ? `<div class="poz"><div><span>W cenie</span><b>${esc(polacz(k.wCenie))}</b></div></div>` : ''}${tylkoNajem(k) ? '<div class="poz"><small>W ogłoszeniu nie ma słowa o czynszu ani mediach. Zapytajcie o nie.</small></div>' : ''}
-      ${k.podaneRazem ? `<div class="poz"><small>W ogłoszeniu podano inną sumę: ${zl(k.podaneRazem.kwota, 2)}. „${esc(k.podaneRazem.cytat)}”</small></div>` : ''}${opcje.map((s) => pozHTML({ ...s, nazwa: `${s.nazwa}, jeśli chcecie` })).join('')}</div>
-      <div class="rachunek start"><div class="suma"><span>Na start</span><strong>${k.start ? (k.okolo ? 'ok. ' : '') + zl(k.start, 2) : 'nie wiadomo'}</strong></div>${k.razem ? `<div class="poz"><div><span>Pierwszy miesiąc</span><b>${zl(k.razem, 2)}</b></div></div>` : ''}<div class="poz"><div><span>Kaucja</span><b>${k.kaucja ? (k.kaucja.kwota ? zl(k.kaucja.kwota, 2) : 'bez kaucji') : 'nie podano'}</b></div>${k.kaucja?.cytat ? `<small>„${esc(k.kaucja.cytat)}”</small>` : ''}</div><div class="poz"><div><span>Prowizja${pr?.opis && pr.kwota ? ` (${esc(pr.opis)})` : ''}</span><b>${prTxt}</b></div>${pr?.sprzeczne ? '<small>W ogłoszeniu jest też napisane, że prowizji nie ma. Dopytajcie.</small>' : ''}${pr?.cytat && pr.kwota !== 0 ? `<small>„${esc(pr.cytat)}”</small>` : ''}</div></div></section>
-    <section><h3>Mieszkanie</h3><dl class="fakty">${f.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>${d.udogodnienia?.length ? `<ul class="jest">${d.udogodnienia.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>
+      ${k.dolicz?.length ? `<div class="poz"><div><span>Do tego ${esc(polacz(k.dolicz))}</span><b>wg zużycia</b></div></div>` : ''}${k.wCenie?.length ? `<div class="poz"><div><span>W cenie</span><b>${esc(polacz(k.wCenie))}</b></div></div>` : ''}${tylkoNajem(k) ? '<div class="poz"><small>W ogłoszeniu nie ma słowa o czynszu ani mediach. Zapytaj o nie.</small></div>' : ''}
+      ${k.podaneRazem ? `<div class="poz"><small>W ogłoszeniu podano inną sumę: ${zl(k.podaneRazem.kwota, 2)}. „${esc(k.podaneRazem.cytat)}”</small></div>` : ''}${opcje.map((s) => pozHTML({ ...s, nazwa: `${s.nazwa}, opcjonalnie` })).join('')}</div>
+      <div class="rachunek start"><div class="suma"><span>Na start</span><strong>${k.start ? (k.okolo ? 'ok. ' : '') + zl(k.start, 2) : 'nie wiadomo'}</strong></div>${k.razem ? `<div class="poz"><div><span>Pierwszy miesiąc</span><b>${k.okolo ? 'ok. ' : ''}${zl(k.razem, 2)}</b></div></div>` : ''}<div class="poz"><div><span>Kaucja</span><b>${k.kaucja ? (k.kaucja.kwota ? zl(k.kaucja.kwota, 2) : 'bez kaucji') : 'nie podano'}</b></div>${wnosi(k.kaucja?.cytat) ? `<small>„${esc(k.kaucja.cytat)}”</small>` : ''}</div><div class="poz"><div><span>Prowizja${pr?.opis && pr.kwota ? ` (${esc(pr.opis)})` : ''}</span><b>${prTxt}</b></div>${pr?.sprzeczne ? '<small>W ogłoszeniu jest też napisane, że prowizji nie ma. Dopytaj.</small>' : ''}${pr?.cytat && pr.kwota !== 0 ? `<small>„${esc(pr.cytat)}”</small>` : ''}</div></div></section>
+    <section><h3>Mieszkanie</h3><dl class="fakty">${f.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>${udog.length ? `<ul class="jest">${udog.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>
     <section><h3>Wasza notatka</h3><textarea id="notatka" placeholder="Np. dzwonić po 17, pytać o miejsce w garażu" aria-label="Notatka">${esc(o.notatka)}</textarea></section>
-    ${d.opis ? `<section><h3>Opis z ogłoszenia</h3><div class="opis ${d.opis.length > 500 ? 'krotki' : ''}">${esc(d.opis)}</div>${d.opis.length > 500 ? '<button class="zwykly" data-a="opis">Pokaż cały opis</button>' : ''}</section>` : ''}
+    ${opis ? `<section><h3>Opis z ogłoszenia</h3><div class="opis ${opis.length > 500 ? 'krotki' : ''}">${esc(opis)}</div>${opis.length > 500 ? '<button class="zwykly" data-a="opis">Pokaż cały opis</button>' : ''}</section>` : ''}
     <div class="stopka">${d.kontakt ? `<p>Kontakt: ${esc(d.kontakt)}</p>` : ''}<p>${o.znikla || !o.sprawdzone || !o.url ? '' : `Sprawdzone ${kiedy(o.sprawdzone)}`}</p><button class="zwykly" data-a="popraw">Popraw dane</button><button class="zwykly" data-a="dodaj-zdj">Dodaj zdjęcia</button>${o.url && o.portal.id !== 'facebook' ? '<button class="zwykly" data-a="odswiez">Sprawdź teraz</button>' : ''}<button class="zwykly" data-a="usun">Usuń</button></div>
-  </div></div></div></div><div class="dzialania">${o.url ? `<a class="glowny" href="${esc(o.url)}" target="_blank" rel="noopener">Otwórz ogłoszenie</a>` : ''}${d.telefon ? `<a class="${o.url ? 'kw' : 'glowny'}" href="tel:+48${esc(d.telefon.replace(/\D/g, ''))}" aria-label="Zadzwoń ${esc(d.telefon)}">${ik('tel')}${o.url ? '' : esc(d.telefon)}</a>` : ''}<button class="kw" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button><button class="drugi" data-a="odpada">${o.odpada ? 'Przywróć' : 'Odpada'}</button></div>`;
+  </div></div></div></div><div class="dzialania">${o.url ? `<a class="glowny" href="${esc(o.url)}" target="_blank" rel="noopener">Otwórz ogłoszenie</a>` : ''}${d.telefon ? `<a class="${o.url ? 'kw' : 'glowny'}" href="tel:+48${esc(d.telefon.replace(/\D/g, '').replace(/^(00)?48(?=\d{9}$)/, ''))}" aria-label="Zadzwoń ${esc(d.telefon)}">${ik('tel')}${o.url ? '' : esc(d.telefon)}</a>` : ''}<button class="kw" data-a="ulub" aria-pressed="${o.ulubione}" aria-label="Ulubione">${ik('serce')}</button><button class="drugi" data-a="odpada">${o.odpada ? 'Przywróć' : 'Odpada'}</button></div>`;
 }
 function rysujSzczegoly() {
   const o = znajdz(otwarte); if (!o?.d) return zamknijSzczegoly(); const h = szczegolyHTML(o); if (el.szcz._h === h || document.activeElement?.id === 'notatka' || notT) return;
   const p = ['.przewin', '.lewa', '.prawa', '.tasma'].map((s) => [s, $(s, el.szcz)?.scrollTop || 0, $(s, el.szcz)?.scrollLeft || 0]); const caly = $('.opis', el.szcz) && !$('.opis.krotki', el.szcz) && el.szcz._id === o.id;
   el.szcz.innerHTML = h; if (el.szcz._id === o.id) { for (const [s, t, l] of p) { const x = $(s, el.szcz); if (x) { x.scrollTop = t; x.scrollLeft = l; } } if (caly) { $('.opis', el.szcz)?.classList.remove('krotki'); $('[data-a=opis]', el.szcz)?.remove(); } } el.szcz._h = h; el.szcz._id = o.id;
 }
-function otworz(id) { const juz = !!otwarte; otwarte = id; el.szcz._h = null; if (!juz) el.szcz._id = null; rysujSzczegoly(); if (!el.szcz.open) { el.szcz.showModal(); history.pushState({ szcz: 1 }, ''); } }
-function zamknijSzczegoly(zHistorii) { if (!otwarte) return; zapiszNotatke(); otwarte = null; el.szcz.close(); el.szcz.innerHTML = ''; el.szcz._h = null; if (!zHistorii && history.state?.szcz) history.back(); }
-addEventListener('popstate', () => { if (el.gal.open) { el.gal.close(); history.pushState({ szcz: 1 }, ''); return; } zamknijSzczegoly(true); });
+function otworz(id) { const juz = !!otwarte; otwarte = id; el.szcz._h = null; if (!juz) el.szcz._id = null; rysujSzczegoly(); if (!el.szcz.open) { el.szcz.showModal(); $(matchMedia('(min-width:900px)').matches ? '.prawa' : '.przewin', el.szcz)?.focus({ preventScroll: true }); history.pushState({ szcz: 1 }, ''); } }
+function zamknijSzczegoly(zHistorii) { if (!otwarte) return; zapiszNotatke(); otwarte = null; el.szcz.close(); el.szcz.innerHTML = ''; el.szcz._h = null; if (!zHistorii && history.state?.szcz) { cofam++; history.back(); } }
+let cofam = 0;
+function wpis() { history.pushState({ okno: 1 }, ''); }
+for (const d of [el.gal, el.ark]) d.addEventListener('close', () => { if (d._cofniete) d._cofniete = false; else if (history.state?.okno) { cofam++; history.back(); } });
+addEventListener('popstate', () => { if (cofam) { cofam--; return; } for (const d of [el.gal, el.ark]) if (d.open) { d._cofniete = true; d.close(); return; } zamknijSzczegoly(true); });
 el.szcz.addEventListener('cancel', (e) => { e.preventDefault(); zamknijSzczegoly(); });
 let notT = null;
-function zapiszNotatke() { if (!notT) return; clearTimeout(notT); notT = null; const o = znajdz(otwarte), v = $('#notatka')?.value; if (o && v != null && v !== o.notatka) zmien(o, { notatka: v }); }
+function zapiszNotatke() { if (!notT) return; clearTimeout(notT); notT = null; const o = znajdz(otwarte), v = $('#notatka')?.value; if (o && v != null && v !== o.notatka) zmien(o, { notatka: v }, true); }
 el.szcz.addEventListener('input', (e) => { if (e.target.id === 'notatka') { clearTimeout(notT); notT = setTimeout(zapiszNotatke, 900); } }); el.szcz.addEventListener('focusout', (e) => { if (e.target.id === 'notatka') zapiszNotatke(); });
 el.szcz.addEventListener('click', (e) => {
-  if (e.target === el.szcz) return zamknijSzczegoly(); const o = znajdz(otwarte); if (!o) return; const b = e.target.closest('[data-a]'), a = b?.dataset.a;
+  if (e.target === el.szcz && poza(e, el.szcz)) return zamknijSzczegoly(); const o = znajdz(otwarte); if (!o) return; const b = e.target.closest('[data-a]'), a = b?.dataset.a;
   if (e.target.tagName === 'IMG') return galeria(o, [...e.target.parentElement.children].indexOf(e.target));
   if (a === 'zamknij') zamknijSzczegoly(); else if (a === 'ulub') zmien(o, { ulubione: !o.ulubione }); else if (a === 'dalej') przesun(b, 1); else if (a === 'wstecz') przesun(b, -1); else if (a === 'skocz') { el.szcz._id = null; otworz(b.dataset.id); }
-  else if (a === 'odpada') { zamknijSzczegoly(); zmien(o, { odpada: !o.odpada }); toast(o.odpada ? 'Przeniesione do zakładki Odpadły.' : 'Wróciło na listę.'); } else if (a === 'opis') { $('.opis', el.szcz).classList.remove('krotki'); b.remove(); } else if (a === 'usun') usun(o, b); else if (a === 'odswiez') odswiez(o); else if (a === 'popraw') arkuszPoprawek(o); else if (a === 'dodaj-zdj') wybierzZdjecia(async (p) => { toast('Dodaję zdjęcia…', 20000); const n = await wyslijZdjecia(o.id, p); toast(n ? `Dodane zdjęcia: ${n}.` : 'Nie udało się dodać zdjęć.'); wczytaj(); });
+  else if (a === 'odpada') { zamknijSzczegoly(); zmien(o, { odpada: !o.odpada }); toast(o.odpada ? 'Przeniesione do zakładki Odpadły.' : 'Wróciło na listę.'); } else if (a === 'opis') { $('.opis', el.szcz).classList.remove('krotki'); b.remove(); } else if (a === 'usun') usun(o, b); else if (a === 'odswiez') odswiez(o); else if (a === 'popraw') arkuszPoprawek(o); else if (a === 'dodaj-zdj') wybierzZdjecia(async (p) => { toast('Dodaję zdjęcia…', 20000); const n = await wyslijZdjecia(o.id, p); toast(n === p.length ? `Dodane zdjęcia: ${n}.` : `Dodane zdjęcia: ${n} z ${p.length}. Resztę spróbuj dodać jeszcze raz.`, 5000); wczytaj(); });
 });
-function galeria(o, n) { const z = zdj(o); el.gal.innerHTML = `<button class="okragly zamknij" aria-label="Zamknij zdjęcia">${ik('x')}</button><div class="tasma" tabindex="0" autofocus>${z.map((x) => `<img src="${esc(x)}" alt="Zdjęcie mieszkania" loading="lazy">`).join('')}</div>${z.length > 1 ? `<button class="strzalka l" data-k="-1" aria-label="Poprzednie zdjęcie">${ik('wstecz')}</button><button class="strzalka p" data-k="1" aria-label="Następne zdjęcie">${ik('dalej')}</button>` : ''}<span class="licznik">${n + 1}/${z.length}</span>`; el.gal.showModal(); const t = $('.tasma', el.gal); t.scrollLeft = n * t.clientWidth; }
+function galeria(o, n) { const z = zdj(o); el.gal.innerHTML = `<button class="okragly zamknij" aria-label="Zamknij zdjęcia">${ik('x')}</button><div class="tasma" tabindex="0" autofocus>${z.map((x) => `<img src="${esc(x)}" alt="Zdjęcie mieszkania" loading="lazy">`).join('')}</div>${z.length > 1 ? `<button class="strzalka l" data-k="-1" aria-label="Poprzednie zdjęcie">${ik('wstecz')}</button><button class="strzalka p" data-k="1" aria-label="Następne zdjęcie">${ik('dalej')}</button>` : ''}<span class="licznik">${n + 1}/${z.length}</span>`; el.gal.showModal(); wpis(); const t = $('.tasma', el.gal); t.scrollLeft = n * t.clientWidth; }
 el.gal.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) przesun(b, +b.dataset.k); else if (e.target.closest('.zamknij')) el.gal.close(); });
 el.gal.addEventListener('keydown', (e) => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k) { e.preventDefault(); przesun($('.tasma', el.gal), k); } });
 
 // ---------- arkusze ----------
-function arkusz(h) { el.ark.innerHTML = `<button class="okragly zam" data-a="zam" aria-label="Zamknij">${ik('x')}</button>${h}`; if (!el.ark.open) el.ark.showModal(); }
-el.ark.addEventListener('click', (e) => { if (e.target === el.ark || e.target.closest('[data-a=zam]')) el.ark.close(); });
+function arkusz(h) { el.ark.innerHTML = `<button class="okragly zam" data-a="zam" aria-label="Zamknij">${ik('x')}</button>${h}`; if (!el.ark.open) { el.ark.showModal(); wpis(); } }
+const poza = (e, d) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; }; let wcisnietePoza = false;
+el.ark.addEventListener('pointerdown', (e) => { wcisnietePoza = e.target === el.ark && poza(e, el.ark); });
+el.ark.addEventListener('click', (e) => { if (e.target.closest('[data-a=zam]') || (wcisnietePoza && e.target === el.ark && poza(e, el.ark))) el.ark.close(); });
 function wybierzZdjecia(cb) { el.plik.value = ''; el.plik.onchange = () => { if (el.plik.files.length) cb([...el.plik.files]); }; el.plik.click(); }
 async function zmniejsz(f) { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); const s = Math.min(1, 1600 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * s); c.height = Math.round(b.height * s); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close(); return new Promise((o, z) => c.toBlob((x) => x ? o(x) : z(), 'image/jpeg', .84)); }
-async function wyslijZdjecia(id, pliki) { let n = 0; for (const f of pliki.slice(0, 20)) { try { await api(`/ogloszenia/${id}/zdjecie`, { method: 'POST', raw: await zmniejsz(f) }); n++; } catch { /* następne */ } } return n; }
+async function wyslijZdjecia(id, pliki) { let n = 0; for (const f of pliki) { try { await wyslij(`/ogloszenia/${id}/zdjecie`, { method: 'POST', raw: await zmniejsz(f) }); n++; } catch { /* następne */ } } return n; }
 function arkuszTresci(o) {
   const fb = o.portal.id === 'facebook'; let pliki = [];
-  arkusz(`<h2>${fb ? 'Treść posta z Facebooka' : 'Treść ogłoszenia'}</h2><ol><li><a href="${esc(o.url)}" target="_blank" rel="noopener">Otwórz ${fb ? 'post' : 'ogłoszenie'}</a></li><li>Przytrzymaj palec na tekście i skopiuj całość.</li><li>Wróć i wklej tutaj:</li></ol><form><textarea required minlength="20" placeholder="Wklej treść" aria-label="Treść ogłoszenia" style="min-height:140px"></textarea><p style="margin:12px 0 8px"><button type="button" class="drugi" data-a="zdj">${ik('foto')}Dodaj zdjęcia</button></p><div class="miniatury"></div><button class="glowny" style="margin-top:12px">Zapisz mieszkanie</button></form>`);
+  arkusz(`<h2>${fb ? 'Treść posta z Facebooka' : 'Treść ogłoszenia'}</h2><ol><li><a href="${esc(o.url)}" target="_blank" rel="noopener">Otwórz ${fb ? 'post' : 'ogłoszenie'}</a></li><li>Zaznacz tekst i skopiuj całość.</li><li>Wróć i wklej tutaj:</li></ol><form><textarea required minlength="20" placeholder="Wklej treść" aria-label="Treść ogłoszenia" style="min-height:140px"></textarea><p style="margin:12px 0 8px"><button type="button" class="drugi" data-a="zdj">${ik('foto')}Dodaj zdjęcia</button></p><div class="miniatury"></div><button class="glowny" style="margin-top:12px">Zapisz mieszkanie</button></form>`);
   $('[data-a=zdj]', el.ark).onclick = () => wybierzZdjecia((p) => { pliki.push(...p); $('.miniatury', el.ark).innerHTML = pliki.map((x) => `<img src="${URL.createObjectURL(x)}" alt="">`).join(''); });
-  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const b = $('form .glowny', el.ark); b.disabled = true; b.textContent = pliki.length ? 'Zapisuję ze zdjęciami…' : 'Zapisuję…'; try { await api(`/ogloszenia/${o.id}/tresc`, { method: 'POST', body: { tekst: $('textarea', el.ark).value } }); if (pliki.length) await wyslijZdjecia(o.id, pliki); el.ark.close(); await wczytaj(); } catch (x) { toast(x.message); b.disabled = false; b.textContent = 'Zapisz mieszkanie'; } };
+  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const b = $('form .glowny', el.ark); b.disabled = true; b.textContent = pliki.length ? 'Zapisuję ze zdjęciami…' : 'Zapisuję…'; try { await wyslij(`/ogloszenia/${o.id}/tresc`, { method: 'POST', body: { tekst: $('textarea', el.ark).value } }); const n = pliki.length ? await wyslijZdjecia(o.id, pliki) : 0; el.ark.close(); if (n < pliki.length) toast(`Dodane zdjęcia: ${n} z ${pliki.length}. Resztę dodasz w szczegółach mieszkania.`, 6000); await wczytaj(); } catch (x) { toast(x.message); b.disabled = false; b.textContent = 'Zapisz mieszkanie'; } };
 }
 function arkuszPoprawek(o) {
   const d = o.d, k = d.koszty; const s = (f) => { const l = k.skladniki.filter((x) => !x.opcja && f(x.k)); return l.length ? l.reduce((a, x) => a + x.kwota, 0) : null; };
   const pola = [['najem', 'Najem (zł)', s((x) => x === 'najem')], ['adm', 'Czynsz administracyjny (zł)', s((x) => grupa(x) === 'adm')], ['media', 'Media razem (zł)', s((x) => grupa(x) === 'media')], ['kaucja', 'Kaucja (zł)', k.kaucja?.kwota], ['prowizja', 'Prowizja (zł)', k.prowizja?.kwota], ['metraz', 'Metraż (m²)', d.metraz], ['pokoje', 'Pokoje', d.pokoje], ['pietro', 'Piętro (parter to 0)', typeof d.pietro === 'number' ? d.pietro : null], ['ulica', 'Ulica i numer', d.ulica, 1], ['dzielnica', 'Dzielnica', d.dzielnica], ['telefon', 'Telefon', d.telefon]];
   const na = (v) => v == null ? '' : String(v).replace('.', /^\d+\.\d+$/.test(String(v)) ? ',' : '.');
   arkusz(`<h2>Popraw dane</h2><form class="formularz">${pola.map(([n, e, v, sz]) => `<label class="${sz ? 'szer' : ''}">${e}<input name="${n}" value="${esc(na(v))}" ${sz || n === 'dzielnica' ? '' : `inputmode="${n === 'telefon' ? 'tel' : 'decimal'}"`} autocomplete="off"></label>`).join('')}<button class="glowny szer">Zapisz</button></form>`);
-  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const r = {}; for (const [n, , v] of pola) { const x = e.target.elements[n].value.trim(); if (x !== na(v)) r[n] = x || null; } if (Object.keys(r).length) try { await api('/ogloszenia/' + o.id, { method: 'POST', body: { reczne: r } }); } catch (x) { return toast(x.message); } el.ark.close(); wczytaj(); };
+  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const r = {}; for (const [n, , v] of pola) { const x = e.target.elements[n].value.trim(); if (x !== na(v)) r[n] = x || null; } if (Object.keys(r).length) try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: { reczne: r } }); } catch (x) { return toast(x.message); } el.ark.close(); wczytaj(); };
 }
 function arkuszWklej() {
   arkusz('<h2>Wklej link do ogłoszenia</h2><p>Może być kilka linków naraz.</p><form><textarea required aria-label="Linki do ogłoszeń" placeholder="https://"></textarea><button class="glowny" style="margin-top:14px">Dodaj</button></form>');
-  const t = $('textarea', el.ark); t.focus(); $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); if (await dodaj(t.value)) el.ark.close(); };
+  const t = $('textarea', el.ark); t.focus(); $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); await dodaj(t.value); };
 }
 $('#btn-ust').onclick = async () => {
-  arkusz(`<h2>Ustawienia</h2><p id="stan-serwera">Sprawdzam serwer…</p><button class="drugi" id="odlacz">Odłącz to urządzenie</button>`);
+  arkusz(`<h2>Ustawienia</h2><p id="stan-serwera"></p><button class="drugi" id="odlacz">Odłącz to urządzenie</button>`);
   $('#odlacz').onclick = async () => { try { await api('/wyloguj', { method: 'POST' }); } catch { /* */ } wyloguj(); };
-  try { const j = await api('/ja'); $('#stan-serwera').textContent = `Serwer działa. To urządzenie: ${j.nazwa}. Wersja ${WERSJA}.`; } catch (e) { const s = $('#stan-serwera'); if (s) s.textContent = e.message; }
+  try { const j = await api('/ja'); $('#stan-serwera').textContent = `To urządzenie: ${j.nazwa}`; } catch (e) { const s = $('#stan-serwera'); if (s) s.textContent = e.message; }
 };
 
 // ---------- dodawanie ----------
@@ -201,8 +220,8 @@ let dodaje = false;
 async function dodaj(t) {
   if (dodaje) return false; dodaje = true;
   try {
-    const j = await api('/ogloszenia', { method: 'POST', body: { tekst: t } }); if (zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
-    const n = j.nowe.length, b = j.byly.length; await wczytaj(); scrollTo({ top: 0, behavior: 'smooth' });
+    const j = await wyslij('/ogloszenia', { method: 'POST', body: { tekst: t } }); if (zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
+    const n = j.nowe.length, b = j.byly.length; await wczytaj(); scrollTo({ top: 0, behavior: 'smooth' }); if (el.ark.open) el.ark.close();
     if (!n && b) { const o = znajdz(j.byly[0]); toast(b === 1 ? o?.odpada ? 'To już było, jest w zakładce Odpadły.' : 'To ogłoszenie już tu jest.' : 'Wszystkie te ogłoszenia już tu są.'); if (b === 1 && o?.d) setTimeout(() => otworz(o.id), 500); }
     else if (n > 1 || b) toast(`Dodaję ${n} ${odm(n, 'ogłoszenie', 'ogłoszenia', 'ogłoszeń')}${b ? `, ${b} już tu ${odm(b, 'było', 'były', 'było')}` : ''}.`);
     if (n === 1 && !b) czekajNaTresc(j.nowe[0]); return true;
@@ -219,11 +238,11 @@ let mapa, warstwa, dopasowane = '';
 function wczytajLeaflet() { return wczytajLeaflet.p ??= new Promise((ok, zle) => { const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'js/leaflet/leaflet.css'; document.head.append(c); const s = document.createElement('script'); s.src = 'js/leaflet/leaflet.js'; s.onload = ok; s.onerror = () => { wczytajLeaflet.p = null; zle(new Error('Mapa się nie wczytała. Sprawdź internet.')); }; document.head.append(s); }); }
 async function rysujMape() {
   try { await wczytajLeaflet(); } catch (e) { return toast(e.message); } if (widok !== 'mapa') return; const L = window.L;
-  if (!mapa) { mapa = L.map('mapa', { zoomControl: matchMedia('(min-width:900px)').matches, attributionControl: true }).setView([50.0617, 19.9373], 12); mapa.attributionControl.setPrefix(false); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapa); L.marker([50.06168, 19.93733], { interactive: false, icon: L.divIcon({ className: '', html: '<span class="rynek">Rynek</span>', iconSize: [0, 0] }) }).addTo(mapa); warstwa = L.layerGroup().addTo(mapa); mapa.on('click', () => { wybranyPin = null; rysujMape(); }); }
-  mapa.invalidateSize(); const l = widoczne().filter((o) => o.d?.lat); warstwa.clearLayers();
+  if (!mapa) { mapa = L.map('mapa', { zoomControl: matchMedia('(min-width:900px)').matches, attributionControl: true }).setView([50.0617, 19.9373], 12); mapa.attributionControl.setPrefix(false); mapa.attributionControl.setPosition('topright'); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(mapa); L.marker([50.06168, 19.93733], { interactive: false, icon: L.divIcon({ className: '', html: '<span class="rynek">Rynek</span>', iconSize: [0, 0] }) }).addTo(mapa); warstwa = L.layerGroup().addTo(mapa); mapa.on('click', () => { wybranyPin = null; rysujMape(); }); }
+  mapa.invalidateSize(); const l = widoczne().filter((o) => o.d?.lat); const odcisk = JSON.stringify([zakladka, wybranyPin, wczytane, l.map((o) => [o.id, o.d.lat, o.d.koszty.razem, o.ulubione, o.zdjecia[0], o.d.metraz])]); if (mapa._odcisk === odcisk) return; mapa._odcisk = odcisk; warstwa.clearLayers();
   for (const o of l) L.marker([o.d.lat, o.d.lon], { zIndexOffset: o.id === wybranyPin ? 1000 : o.ulubione ? 500 : 0, title: miejsce(o.d), icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="pin ${o.ulubione ? 'ulub' : ''} ${o.id === wybranyPin ? 'wybrany' : ''}" style="margin-top:-6px">${o.d.koszty.razem ? licz(o.d.koszty.razem) : '?'}</span>` }) }).on('click', (e) => { L.DomEvent.stopPropagation(e); wybranyPin = o.id; rysujMape(); }).addTo(warstwa);
   const kl = zakladka + l.map((o) => o.id).join(); if (kl !== dopasowane && l.length) { dopasowane = kl; mapa.fitBounds(L.latLngBounds(l.map((o) => [o.d.lat, o.d.lon])).pad(.18), { maxZoom: 14, animate: false }); }
-  const o = l.find((x) => x.id === wybranyPin); el.mapaK.innerHTML = o ? `<button class="mini" data-id="${o.id}">${o.zdjecia[0] ? `<img src="${esc(API + o.zdjecia[0])}" alt="">` : ''}<div><strong>${o.d.koszty.razem ? zl(o.d.koszty.razem) : 'Bez ceny'}</strong><p>${esc(miejsce(o.d))}</p><p>${esc([o.d.metraz && `${licz(o.d.metraz, 1)} m²`, pokoje(o.d.pokoje), o.portal.nazwa].filter(Boolean).join(', '))}</p></div></button>` : !l.length && wczytane ? '<p class="wstazka info">Żadne mieszkanie w tej zakładce nie ma jeszcze położenia.</p>' : '';
+  const o = l.find((x) => x.id === wybranyPin); el.mapaK.innerHTML = o ? `<button class="mini" data-id="${o.id}">${o.zdjecia[0] ? `<img src="${esc(API + o.zdjecia[0])}" alt="">` : ''}<div><strong>${o.d.koszty.razem ? (o.d.koszty.okolo ? 'ok. ' : '') + zl(o.d.koszty.razem) : 'Bez ceny'}</strong><p>${esc(miejsce(o.d))}</p><p>${esc([o.d.metraz && `${licz(o.d.metraz, 1)} m²`, pokoje(o.d.pokoje), o.portal.nazwa].filter(Boolean).join(', '))}</p></div></button>` : !l.length && wczytane ? '<p class="wstazka info">Żadne mieszkanie w tej zakładce nie ma jeszcze położenia.</p>' : '';
 }
 el.mapaK.onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) otworz(b.dataset.id); };
 function przelacz(w) { widok = w; const b = $('#btn-widok'); b.setAttribute('aria-label', w === 'mapa' ? 'Pokaż listę' : 'Pokaż mapę'); $('use', b).setAttribute('href', w === 'mapa' ? '#i-lista' : '#i-mapa'); scrollTo(0, 0); rysuj(); }
