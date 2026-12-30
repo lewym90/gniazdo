@@ -47,6 +47,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 18px; padding: 8px 16px calc(var(--bd) + 110px); max-width: 1720px; margin: 0 auto; align-items: start; }
 
 .karta { background: var(--karta); border-radius: 22px; overflow: hidden; box-shadow: var(--cien); position: relative; cursor: pointer; }
+.dalej { height: 1px; }
 .karta.nowa { animation: wejdz .5s var(--wyj); } @keyframes wejdz { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 .foto { position: relative; aspect-ratio: 4/3; background: var(--tram-jasny); }
 .foto .tasma { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; height: 100%; scrollbar-width: none; overscroll-behavior-x: contain; } .tasma::-webkit-scrollbar { display: none; }
