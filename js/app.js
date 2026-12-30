@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.3.1';
+const WERSJA = '1.3.2';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -77,7 +77,13 @@ function okno(t, pokaz = true, obok = 1) {
   if (!t) return; const pion = t.scrollWidth <= t.clientWidth + 5 && t.children.length > 1; const n = pion ? 0 : Math.round(t.scrollLeft / (t.clientWidth || 1));
   [...t.children].forEach((x, i) => { if (!x.dataset.src) return; if (pion && pokaz) x.loading = 'lazy'; const ma = pokaz && (pion || Math.abs(i - n) <= obok), cel = ma ? x.dataset.src : PUSTY; if (x.getAttribute('src') !== cel) x.src = cel; });
 }
-const przyEkranie = new IntersectionObserver((l) => { for (const e of l) { e.target._blisko = e.isIntersecting; okno($('.tasma', e.target), e.isIntersecting, e.target._ruszona ? 1 : 0); } }, { rootMargin: '700px 0px' });
+// karta daleko od ekranu to puste pudełko o swojej wysokości; treść i zdjęcia dostaje dopiero, gdy się zbliża
+function napelnij(x) { if (x._pelna === x._h) return; const t = $('.tasma', x)?.scrollLeft || x._przes || 0; x.innerHTML = x._h; x._pelna = x._h; x.style.height = ''; const t2 = $('.tasma', x); if (t && t2) t2.scrollLeft = t; okno(t2, !lekko, x._ruszona ? 1 : 0); }
+function oproznij(x) { if (!x._pelna) return; x._przes = $('.tasma', x)?.scrollLeft || 0; x.style.height = x.offsetHeight + 'px'; okno($('.tasma', x), false); x.innerHTML = ''; x._pelna = null; }
+const przyEkranie = new IntersectionObserver((l) => { for (const e of l) { const x = e.target; x._blisko = e.isIntersecting; if (x._blisko) napelnij(x); else if (!x.contains(document.activeElement)) oproznij(x); } }, { rootMargin: '600px 0px' });
+// gdyby strona padła dwa razy z rzędu zaraz po starcie, trzeci start idzie bez zdjęć na liście
+const nieudane = Number(pam.get('start') || 0), lekko = nieudane >= 2; pam.set('start', nieudane + 1); const udany = () => pam.del('start'); setTimeout(udany, 12000); addEventListener('pagehide', udany); document.addEventListener('visibilitychange', () => { if (document.hidden) udany(); });
+if (lekko) { pam.del('dane'); dane = []; }
 function fotoHTML(o, ile = 10) {
   const z = zdj(o); const alt = esc(`Zdjęcie mieszkania, ${miejsce(o.d)}`);
   if (!z.length) return `<div class="brak-foto">${ik('foto')}<span>${o.zdjeciaWToku ? 'Pobieram zdjęcia…' : 'Bez zdjęć'}</span></div>`;
@@ -128,7 +134,7 @@ function ukladaj(gdzie, l) {
     let x = stare.get(o.id); const h = kartaHTML(o);
     if (!x) { x = document.createElement('article'); x.dataset.id = o.id; x.className = 'karta' + (pierwsze ? '' : ' nowa'); przyEkranie.observe(x); }
     x.classList.toggle('czyta', o.stan === 'czyta'); x.classList.toggle('znikla', !!o.znikla);
-    if (x._h !== h) { const t = $('.tasma', x)?.scrollLeft || 0; x.innerHTML = h; x._h = h; const t2 = $('.tasma', x); if (t && t2) t2.scrollLeft = t; if (x._blisko) okno(t2, true, x._ruszona ? 1 : 0); }
+    if (x._h !== h) { x._h = h; if (x._blisko) napelnij(x); else if (!x._pelna && !x.style.height) x.style.height = '640px'; }
     stare.delete(o.id); const cel = poprz ? poprz.nextSibling : gdzie.firstChild; if (x !== cel) gdzie.insertBefore(x, cel); poprz = x;
   }
   for (const x of stare.values()) { przyEkranie.unobserve(x); x.remove(); }
@@ -141,7 +147,7 @@ function rysuj() {
     : `<img src="ikony/ikona-192.png" alt=""><h2>Dodaj pierwsze mieszkanie</h2><ol><li>W ogłoszeniu wybierz Udostępnij, a potem Kopiuj link.</li><li>${matchMedia('(min-width:900px)').matches ? 'Wklej link w pole u góry' : 'Wróć tutaj i dotknij Wklej link'}. Może być kilka linków naraz.</li></ol>`;
   if (mapa) rysujMape(); else rysujListe(); if (otwarte) rysujSzczegoly();
 }
-document.addEventListener('scroll', (e) => { const t = e.target; if (!t.classList?.contains('tasma')) return; const ka = t.closest('.karta'); if (ka) ka._ruszona = true; okno(t); const n = Math.round(t.scrollLeft / t.clientWidth), f = t.parentElement, l = $('.licznik', f); if (l) l.textContent = `${n + 1}/${l.textContent.split('/')[1]}`; const a = $('.strzalka.l', f), b = $('.strzalka.p', f); if (a) a.hidden = n === 0; if (b) b.hidden = n >= t.children.length - 1; }, true);
+document.addEventListener('scroll', (e) => { const t = e.target; if (!t.classList?.contains('tasma')) return; const ka = t.closest('.karta'); if (ka) ka._ruszona = true; okno(t, !(lekko && ka)); const n = Math.round(t.scrollLeft / t.clientWidth), f = t.parentElement, l = $('.licznik', f); if (l) l.textContent = `${n + 1}/${l.textContent.split('/')[1]}`; const a = $('.strzalka.l', f), b = $('.strzalka.p', f); if (a) a.hidden = n === 0; if (b) b.hidden = n >= t.children.length - 1; }, true);
 const przesun = (b, k) => { const t = $('.tasma', b.parentElement); t.scrollBy({ left: k * t.clientWidth, behavior: 'smooth' }); };
 
 for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
@@ -266,7 +272,7 @@ function arkuszWklej() {
 $('#btn-ust').onclick = async () => {
   arkusz(`<h2>Ustawienia</h2><p id="stan-serwera"></p><button class="drugi" id="odlacz">Odłącz to urządzenie</button>`);
   $('#odlacz').onclick = async () => { try { await api('/wyloguj', { method: 'POST' }); } catch { /* */ } wyloguj(); };
-  try { const j = await api('/ja'); $('#stan-serwera').textContent = `To urządzenie: ${j.nazwa}`; } catch (e) { const s = $('#stan-serwera'); if (s) s.textContent = e.message; }
+  try { const j = await api('/ja'); $('#stan-serwera').textContent = `To urządzenie: ${j.nazwa}. Wersja ${WERSJA}.`; } catch (e) { const s = $('#stan-serwera'); if (s) s.textContent = e.message; }
 };
 
 // ---------- dodawanie ----------
@@ -324,9 +330,9 @@ function nazwaUrz() { return /iPhone/.test(UA) ? 'iPhone' : IOS ? 'iPad' : /Andr
 $('#form-logowanie').onsubmit = async (e) => { e.preventDefault(); const b = $('#btn-polacz'), p = $('#pole-haslo'), z = $('#blad-logowania'); b.disabled = true; z.textContent = ''; try { token = (await api('/polacz', { method: 'POST', body: { haslo: p.value, nazwa: nazwaUrz() } })).token; pam.set('token', token); p.value = ''; start(); } catch (x) { z.textContent = x.message; } finally { b.disabled = false; } };
 function wyloguj() { token = null; dane = []; wczytane = false; pam.del('token'); pam.del('dane'); el.ark.close(); zamknijSzczegoly(); el.lista.innerHTML = ''; start(); }
 function start() {
-  el.log.hidden = !!token; el.app.hidden = !token; if (!token) return; rysuj(); wczytajSzukam();
+  el.log.hidden = !!token; el.app.hidden = !token; if (!token) return; rysuj(); wczytajSzukam(); if (lekko) setTimeout(() => toast('Aplikacja ostatnio się zamykała, więc lista jest teraz bez zdjęć. Są w szczegółach.', 7000), 1500);
   const q = new URLSearchParams(location.search), t = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' '); if (location.search) history.replaceState(null, '', location.pathname);
   wczytaj().then(() => { if (maLink(t)) dodaj(t); });
 }
 start();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
