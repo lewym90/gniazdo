@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.4.1';
+const WERSJA = '1.4.2';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -99,7 +99,8 @@ async function wyslij(sciezka, opt) { zmiany++; znak = null; swieze = null; cons
 async function zmien(o, zm, cicho) { Object.assign(o, zm); if (!cicho) rysuj(); else if (widok === 'lista') rysujListe(); try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: zm }); } catch (e) { toast(e.message); wczytaj(); } }
 
 // ---------- lista ----------
-const wZakladce = { znalezione: (o) => o.znalezione && !o.odpada, wszystkie: (o) => !o.odpada && !o.znalezione, ulubione: (o) => o.ulubione && !o.odpada, odpadly: (o) => o.odpada };
+const wZakladce = { znalezione: (o) => o.znalezione && !o.odpada, wszystkie: (o) => !o.odpada && !o.znalezione && !o.ulubione, // każda oferta jest tylko w jednej zakładce
+  ulubione: (o) => o.ulubione && !o.odpada, odpadly: (o) => o.odpada };
 const wFiltrze = (o) => !o.d || ((!typF || rzecz(o) === typF) && (dzial !== 'zakup' || !stanF || (stanF === 'umeblowane' ? o.d.zakup?.umeblowane : stanF === 'nie' ? !o.d.zakup?.stan : o.d.zakup?.stan === stanF)));
 function widoczne() {
   const l = dane.filter((o) => wZakladce[zakladka](o) && wFiltrze(o)); const n = (v) => v == null ? Infinity : v; const pierw = (o) => o.d ? 1 : 0;
@@ -202,7 +203,7 @@ for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
 });
 function zostaw(o) { zmien(o, { znalezione: false, zostaw: true }); toast('Jest w zakładce Moje.'); }
 function odrzuc(o) { zmien(o, { odpada: !o.odpada }); toast(o.odpada ? 'Przeniesione do zakładki Odpadły.' : 'Wróciło na listę.'); }
-function serce(o) { zmien(o, { ulubione: !o.ulubione, ...(o.znalezione && !o.ulubione ? { znalezione: false } : {}) }); }
+function serce(o) { zmien(o, { ulubione: !o.ulubione, ...(!o.ulubione && o.znalezione ? { znalezione: false } : {}), ...(!o.ulubione && o.odpada ? { odpada: false } : {}) }); toast(o.ulubione ? 'Jest w zakładce Ulubione.' : o.odpada ? 'Serce zdjęte.' : 'Wróciło do zakładki Moje.'); }
 async function odswiez(o) { try { await wyslij(`/ogloszenia/${o.id}/odswiez`, { method: 'POST' }); if (o.d) toast('Sprawdzam ogłoszenie jeszcze raz.'); else o.stan = 'czyta'; rysuj(); setTimeout(wczytaj, 1200); } catch (e) { toast(e.message); } }
 async function usun(o, b) {
   if (b && !b.dataset.pewne) { b.dataset.pewne = 1; b.textContent = 'Na pewno usunąć?'; b.classList.add('zly'); setTimeout(() => { delete b.dataset.pewne; b.textContent = 'Usuń'; b.classList.remove('zly'); }, 4000); return; }
