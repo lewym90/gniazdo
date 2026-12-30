@@ -21,6 +21,10 @@ Instalator dotyka tylko swoich rzeczy (`/opt/gniazdo`, `/var/lib/gniazdo`, `/etc
 | `gniazdo dziennik` | ostatnie wpisy dziennika |
 | `gniazdo odinstaluj` | usuwa Gniazdo z serwera, gdy mieszkanie już znalezione |
 
+## Facebook
+
+Facebook pokazuje ogłoszenia tylko zalogowanym. Zrób zrzut ekranu posta i dodaj go przyciskiem „Z Facebooka” albo skopiuj tekst posta i dotknij „Wklej link”. Zrzuty czyta Twój serwer.
+
 ## Testy
 ```
 node test/serwer.test.mjs

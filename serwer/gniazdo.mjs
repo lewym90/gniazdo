@@ -5,10 +5,11 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { czytaj, pobierz, linkiZ, portalZ, kluczZ, zTresci, odRynku, BladCzytania } from './czytnik.mjs';
 
-export const WERSJA = '1.0.0';
+export const WERSJA = '1.1.0';
 const PORT = Number(process.env.PORT || 19020);
 const DANE = process.env.GNIAZDO_DANE || './dane';
 const ORIGINS = (process.env.GNIAZDO_ORIGINS || 'https://lewym90.github.io,http://localhost:8767,http://127.0.0.1:8767').split(',');
@@ -101,8 +102,8 @@ async function przeczytaj({ id, odswiez }) {
     d = await polozenie(dane); if (!wez(id)) return;
     // skrócony link (np. z aplikacji telefonu) po rozwinięciu może być ogłoszeniem, które już mamy
     const k = kluczZ(adres); if (k !== o.klucz && adres !== o.url) { const inne = db.prepare('SELECT id FROM ogloszenia WHERE klucz = ? AND id != ?').get(k, id); if (inne && !stare) { usun(id); return; } if (!inne) db.prepare('UPDATE ogloszenia SET klucz = ?, url = ? WHERE id = ?').run(k, adres, id); }
-    let his = J(o.historia, []); const byla = stare?.koszty?.razem, jest = d.koszty.razem;
-    if (stare && byla && jest && Math.abs(byla - jest) >= 1) his = [...his, { t: teraz(), z: byla, na: jest }].slice(-20);
+    let his = J(o.historia, []); const inaczejLiczone = stare && stare.wersja !== WERSJA; d.wersja = WERSJA; const byla = stare?.koszty?.razem, jest = d.koszty.razem;
+    if (stare && !inaczejLiczone && byla && jest && Math.abs(byla - jest) >= 1) his = [...his, { t: teraz(), z: byla, na: jest }].slice(-20);
     db.prepare("UPDATE ogloszenia SET stan = 'gotowe', blad = NULL, dane = ?, historia = ?, sprawdzone = ?, znikla = ? WHERE id = ?").run(JSON.stringify(d), JSON.stringify(his), teraz(), aktywne ? null : o.znikla || teraz(), id);
     if (zd?.length) await pobierzZdjecia(id, zd);
   } catch (e) {
@@ -113,14 +114,42 @@ async function przeczytaj({ id, odswiez }) {
   }
 }
 async function zapiszTresc(o, tekst) {
-  const portal = o.url ? portalZ(o.url) : { id: 'wlasne', nazwa: 'Wklejone' };
+  const portal = o.url ? portalZ(o.url) : o.klucz.startsWith('zrzut:') ? { id: 'facebook', nazwa: 'Facebook' } : { id: 'wlasne', nazwa: 'Wklejone' };
   const d = await polozenie(zTresci(tekst, portal, '')); d.tytul = null;
   db.prepare("UPDATE ogloszenia SET stan = 'gotowe', blad = NULL, dane = ?, wlasna = 1, sprawdzone = ? WHERE id = ?").run(JSON.stringify(d), teraz(), o.id);
 }
-function usun(id) { db.prepare('DELETE FROM ogloszenia WHERE id = ?').run(id); db.prepare('DELETE FROM zdjecia WHERE ogl = ?').run(id); fs.rmSync(path.join(P_ZDJ, id), { recursive: true, force: true }); }
+// ---------- zrzuty ekranu (Facebook): tekst czyta tesseract na tym serwerze, nic nie wychodzi na zewnątrz ----------
+const TESSERACT = process.env.GNIAZDO_TESSERACT || 'tesseract';
+function ocr(plik) {
+  return new Promise((ok) => {
+    const p = spawn(TESSERACT, [plik, 'stdout', '-l', 'pol+eng', '--psm', '3'], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, OMP_THREAD_LIMIT: '1' } }); let o = '';
+    const t = setTimeout(() => p.kill('SIGKILL'), 90e3); p.stdout.on('data', (c) => { if (o.length < 2e5) o += c; }); p.on('error', () => { clearTimeout(t); ok(null); }); p.on('close', (k) => { clearTimeout(t); ok(k === 0 ? o : null); });
+  });
+}
+const SMIECI = /^(lubię to!?|komentarz\w*|udostępnij|wyślij|obserwuj\w*|dołącz|odpowiedz|wyświetl (więcej|tłumaczenie|mniej)|zobacz (więcej|tłumaczenie)|napisz( coś| komentarz)?.*|skomentuj.*|marketplace|wyślij wiadomość.*|wyślij do sprzedawcy.*|opis sprzedawcy|szczegóły|zapisz|wiadomość|szukaj.*|\d+ (komentarz\w*|udostępnie\w*|osób|polubie\w*).*|najtrafniejsze|autor|like|comment|share|see more|see translation|\d{1,2}:\d{2}.*|.{0,3})$/i;
+export function sklejZrzuty(teksty) {
+  const w = [], byly = new Set(); const kl = (l) => l.toLowerCase().replace(/[^\p{L}\d]/gu, '');
+  for (const t of teksty) for (let l of String(t).split('\n')) {
+    l = l.replace(/[ \t]+/g, ' ').replace(/^[^\p{L}\d(+*•\-–]+/u, '').replace(/\bz[1lIt]\b/g, 'zł').replace(/(\d) ?z[1lI](?!\p{L})/gu, '$1 zł').replace(/\bm[?”"'°](?=\s|[,.;)]|$)/g, 'm²').trim(); if (!l) { if (w.at(-1)) w.push(''); continue; }
+    l = l.replace(/^(?!w |z |i |o |u |a |na |od |do |ul |za |po |ok |nr |we |ze )\p{Ll}{1,2} (?=\p{Lu})/u, ''); if (SMIECI.test(l) || /^lubię to!? .*(komentarz|udostępnij)/i.test(l)) continue; const k = kl(l); if (k.length > 8 && byly.has(k)) continue; byly.add(k); w.push(l);
+  }
+  // zdanie złamane przez szerokość ekranu wraca do jednej linii
+  const s = []; for (const l of w) { const p = s.at(-1); if (p && l && /[\p{Ll},+(]$/u.test(p) && p.length > 26 && /^[\p{Ll}\d+(]/u.test(l) && !/^\d+ ?(zł|pln)/i.test(l)) s[s.length - 1] = `${p} ${l}`; else if (p && l && p.length > 26 && /^(zł|pln)\b/i.test(l)) s[s.length - 1] = `${p} ${l}`; else s.push(l); }
+  return s.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+async function odczytajZrzuty(id) {
+  const kat = path.join(DANE, 'zrzuty', id); let pliki = []; try { pliki = fs.readdirSync(kat).sort((a, b) => parseInt(a) - parseInt(b)); } catch { /* */ }
+  const teksty = []; let brak = false; for (const f of pliki) { const t = await ocr(path.join(kat, f)); if (t === null) brak = true; else teksty.push(t); }
+  fs.rmSync(kat, { recursive: true, force: true }); const o = wez(id); if (!o) return; const tekst = sklejZrzuty(teksty);
+  if (tekst.replace(/\s/g, '').length < 40) { db.prepare("UPDATE ogloszenia SET stan = 'tresc', blad = ? WHERE id = ?").run(brak ? 'Serwer nie umie jeszcze czytać zrzutów. Uruchom na nim: gniazdo aktualizuj' : 'Na zrzutach nie widać treści ogłoszenia.', id); return; }
+  await zapiszTresc(o, tekst);
+}
+function usun(id) { db.prepare('DELETE FROM ogloszenia WHERE id = ?').run(id); db.prepare('DELETE FROM zdjecia WHERE ogl = ?').run(id); fs.rmSync(path.join(P_ZDJ, id), { recursive: true, force: true }); fs.rmSync(path.join(DANE, 'zrzuty', id), { recursive: true, force: true }); }
 
 // po restarcie dokończ to, co było w trakcie
-for (const o of db.prepare("SELECT id FROM ogloszenia WHERE stan = 'czyta'").all()) zaplanuj(o.id);
+for (const o of db.prepare("SELECT id, url FROM ogloszenia WHERE stan = 'czyta'").all()) if (fs.existsSync(path.join(DANE, 'zrzuty', o.id))) odczytajZrzuty(o.id); else if (o.url) zaplanuj(o.id); else usun(o.id);
+// po nowej wersji kosztów przelicz to, co już zapisane, bez czekania na dobowe sprawdzenie
+if (ust('koszty') !== WERSJA) { db.prepare("UPDATE ogloszenia SET sprawdzone = 0 WHERE stan = 'gotowe' AND wlasna = 0 AND url IS NOT NULL AND znikla IS NULL").run(); for (const o of db.prepare("SELECT * FROM ogloszenia WHERE stan = 'gotowe' AND wlasna = 1").all()) { const d = J(o.dane); if (d?.opis) { const n = zTresci(d.opis, { id: d.portalId, nazwa: d.portal }, ''); db.prepare('UPDATE ogloszenia SET dane = ? WHERE id = ?').run(JSON.stringify({ ...n, tytul: null, ...(d.lat ? { lat: d.lat, lon: d.lon, rynek: d.rynek, przyblizona: d.przyblizona, geo: d.geo } : {}) }), o.id); } } ustaw('koszty', WERSJA); if (process.env.GNIAZDO_BEZ_STARTU !== '1') db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND sprawdzone = 0").all().forEach((o, i) => setTimeout(() => zaplanuj(o.id, true), 2000 + i * 4000).unref()); }
 // raz na dobę każde ogłoszenie: czy dalej wisi i czy nie zmieniła się cena (po jednym, bez pośpiechu)
 if (process.env.GNIAZDO_BEZ_STARTU !== '1') setInterval(() => {
   const o = db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND url IS NOT NULL AND wlasna = 0 AND odpada = 0 AND znikla IS NULL AND sprawdzone < ? ORDER BY sprawdzone LIMIT 1").get(teraz() - CO_ILE);
@@ -200,7 +229,8 @@ async function obsluz(req, res) {
     for (const url of linki) { const k = kluczZ(url); const jest = db.prepare('SELECT id, odpada FROM ogloszenia WHERE klucz = ? OR url = ?').get(k, url); if (jest) { byly.push(jest.id); continue; } const id = nowyWpis(url, k); nowe.push(id); zaplanuj(id); }
     return send(200, { nowe, byly });
   }
-  const m = /^\/ogloszenia\/([\w-]{6,40})(?:\/(tresc|zdjecie|odswiez))?$/.exec(p);
+  if (p === '/zrzuty' && POST) { const id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone) VALUES (?, ?, NULL, 'czyta', ?)").run(id, 'zrzut:' + id, teraz()); return send(200, { id }); }
+  const m = /^\/ogloszenia\/([\w-]{6,40})(?:\/(tresc|zdjecie|odswiez|zrzut|odczytaj))?$/.exec(p);
   if (m) {
     const o = wez(m[1]); if (!o) return send(404, { blad: 'Tego ogłoszenia już tu nie ma.' });
     if (!m[2] && req.method === 'DELETE') { usun(o.id); return send(200, { ok: true }); }
@@ -218,6 +248,8 @@ async function obsluz(req, res) {
     }
     if (m[2] === 'tresc' && POST) { const t = String((await json(req)).tekst || '').trim(); if (t.length < 20) return send(400, { blad: 'Wklej całą treść ogłoszenia.' }); await zapiszTresc(o, t.slice(0, 20000)); return send(200, { ok: true }); }
     if (m[2] === 'zdjecie' && POST) { if (zdjecia(o.id).length >= 40) return send(400, { blad: 'To ogłoszenie ma już komplet zdjęć.' }); const b = await cialo(req, MAX_ZDJECIE); return zapiszZdjecie(o.id, b, 'wlasne') ? send(200, { ok: true }) : send(400, { blad: 'Tego zdjęcia nie da się dodać.' }); }
+    if (m[2] === 'zrzut' && POST) { const b = await cialo(req, MAX_ZDJECIE); if (!rodzajObrazu(b)) return send(400, { blad: 'Tego zrzutu nie da się odczytać.' }); const kat = path.join(DANE, 'zrzuty', o.id); fs.mkdirSync(kat, { recursive: true }); const n = fs.readdirSync(kat).length; if (n >= 12) return send(400, { blad: 'Najwyżej 12 zrzutów naraz.' }); fs.writeFileSync(path.join(kat, `${n}.jpg`), b); return send(200, { ok: true }); }
+    if (m[2] === 'odczytaj' && POST) { db.prepare("UPDATE ogloszenia SET stan = 'czyta', blad = NULL WHERE id = ?").run(o.id); odczytajZrzuty(o.id).catch((e) => { console.error('zrzuty', e); db.prepare("UPDATE ogloszenia SET stan = 'tresc', blad = 'Nie udało się odczytać zrzutów.' WHERE id = ?").run(o.id); }); return send(200, { ok: true }); }
     if (m[2] === 'odswiez' && POST) { if (!o.url) return send(400, { blad: 'To ogłoszenie nie ma linku.' }); if (!o.dane) db.prepare("UPDATE ogloszenia SET stan = 'czyta', blad = NULL WHERE id = ?").run(o.id); zaplanuj(o.id, true); return send(200, { ok: true }); }
   }
   return send(404, { blad: 'Nie ma takiego adresu.' });

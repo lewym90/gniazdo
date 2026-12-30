@@ -68,6 +68,13 @@ if [ ! -x "$NODE" ] || [ "$("$NODE" -p 'process.versions.node.split(".")[0]')" -
 fi
 echo "Node: $("$NODE" -v)"
 
+# --- czytanie zrzutów ekranu z Facebooka (tesseract); doinstalowywane tylko, jeśli go brak ---
+if ! command -v tesseract >/dev/null || ! grep -qx pol <<<"$(tesseract --list-langs 2>/dev/null)"; then
+  echo "Doinstalowuję czytanie tekstu ze zrzutów (inne aplikacje nic nie tracą)..."
+  timeout 300 apt-get update -qq </dev/null >/dev/null 2>&1 || true
+  timeout 600 apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-pol tesseract-ocr-eng </dev/null >/dev/null 2>&1 || echo "UWAGA: nie udało się. Zrzuty z Facebooka nie będą czytane, reszta działa."
+fi
+
 # --- kod serwera z GitHuba ---
 echo "Pobieram najnowszą wersję Gniazda z GitHuba..."
 TMP=$(mktemp -d)

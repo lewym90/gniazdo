@@ -10,9 +10,10 @@
 - Serwer: `serwer/gniazdo.mjs` (HTTP, sqlite, zdjęcia, kolejka 2 naraz), `serwer/czytnik.mjs` (portale), `serwer/koszty.mjs` (kwoty i fakty z opisu, bez AI). Port od 19020 (pierwszy wolny, w /etc/gniazdo.env), usługa `gniazdo`, dane /var/lib/gniazdo.
 - Portale: Otodom `__NEXT_DATA__`, OLX `__PRERENDERED_STATE__`, Gratka/Morizon `__NUXT_DATA__`, pozostałe JSON-LD + pary etykieta–wartość. Zdjęcia zapisywane na serwerze (do 24), podpisany adres HMAC na urządzenie.
 - Koszty: pola portalu mają pierwszeństwo, opis uzupełnia (z cytatem). „Czynsz dodatkowo” z portalu bywa sumą administracji i mediów – wtedy pokazywane jest rozbicie z opisu, bez liczenia dwa razy. Opcjonalny parking nie wchodzi do sumy, obowiązkowy wchodzi.
-- Facebook nie pokazuje treści bez logowania: użytkownik wkleja treść posta (i ewentualnie zdjęcia). Nie używamy ciasteczek konta.
+- Facebook nie pokazuje treści bez logowania: użytkownik dodaje zrzuty ekranu (serwer czyta je programem tesseract, nic nie wychodzi na zewnątrz) albo wkleja tekst posta. Nie używamy ciasteczek konta ani logowania na serwerze.
 - Raz na ok. 20 godzin każde ogłoszenie sprawdzane jeszcze raz (cena, czy wisi). To samo mieszkanie na różnych portalach: `toSamo` (najem, metraż, piętro, miejsce).
 - Brak współrzędnych → Nominatim (1 zapytanie/s).
 
 ## Stan
 - 1.0.0: pierwsza wersja, sprawdzona na ok. 70 prawdziwych ogłoszeniach z Krakowa.
+- 1.1.0: zrzuty z Facebooka, tekst posta prosto ze schowka, dokładniejsze koszty (dwie próby na nowych ogłoszeniach: 93%, potem 118 ze 123 poprawnych sum przed poprawkami), zawsze jasna mapa. Po zmianie wersji serwer sam czyta zapisane ogłoszenia od nowa.

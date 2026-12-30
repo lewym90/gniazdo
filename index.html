@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
 <link rel="icon" type="image/png" href="ikony/ikona-32.png">
 <link rel="preload" href="fonty/latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=1.0.0">
+<link rel="stylesheet" href="css/app.css?v=1.1.0">
 </head>
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
@@ -47,6 +47,7 @@
   <header class="gora">
     <h1>Gniazdo</h1>
     <form id="wklej-gora" class="wklej-gora"><svg><use href="#i-link"/></svg><input id="pole-gora" type="text" inputmode="url" placeholder="Wklej link do ogłoszenia (może być kilka naraz)" aria-label="Link do ogłoszenia" autocomplete="off"><button class="glowny">Dodaj</button></form>
+    <button class="drugi z-fb" data-zrzuty><svg><use href="#i-foto"/></svg>Zrzuty z Facebooka</button>
     <button class="okragly" id="btn-widok" aria-label="Pokaż mapę"><svg><use href="#i-mapa"/></svg></button>
     <button class="okragly" id="btn-ust" aria-label="Ustawienia"><svg><use href="#i-ust"/></svg></button>
   </header>
@@ -62,7 +63,7 @@
   <section id="lista" class="lista" aria-live="polite"></section>
   <section id="pusto" class="pusto" hidden></section>
   <section id="mapa-widok" class="mapa-widok" hidden><div id="mapa"></div><div id="mapa-karta"></div></section>
-  <div class="dok" id="dok"><button class="glowny" id="btn-wklej"><svg><use href="#i-link"/></svg>Wklej link</button></div>
+  <div class="dok" id="dok"><button class="glowny" id="btn-wklej"><svg><use href="#i-link"/></svg>Wklej link</button><button class="drugi" data-zrzuty><svg><use href="#i-foto"/></svg>Z Facebooka</button></div>
 </div>
 
 <dialog id="szczegoly" class="szczegoly" aria-label="Szczegóły mieszkania"></dialog>
@@ -70,6 +71,6 @@
 <dialog id="galeria" class="galeria" aria-label="Zdjęcia"></dialog>
 <input type="file" id="plik" accept="image/*" multiple hidden>
 <div id="toast" class="toast" role="status" popover="manual"></div>
-<script src="js/app.js?v=1.0.0" type="module"></script>
+<script src="js/app.js?v=1.1.0" type="module"></script>
 </body>
 </html>
