@@ -20,17 +20,52 @@ export function liczba(s) {
 }
 const zaokr = (n) => Math.round(n * 100) / 100;
 
+// ---------- jeden zapis kwot i słów ----------
+// „2,650 PLN”, „2.650,00 zł”, „2,650.00 zł”, „PLN 2650”, „zł 2 650”, „2'650 zł”, „2,6 tys.”, „2.5k” → „2650 zł”
+const WAL = '(?:zł(?:ot\\p{L}*)?|zl(?:ot\\p{L}*)?|pln|зл(?:от\\p{L}*)?|zlotys?|z\\u0142oty(?:ch)?)';
+const reW = (w, f = 'giu') => new RegExp(w, f);
+const PO_WAL = reW(`${WAL}(?!\\p{L})`), PRZED_WAL = reW(`(?<!\\p{L})(${WAL})\\.? ?(\\d[\\d .,']*\\d)(?! ?${WAL}(?!\\p{L}))(?![\\d%])`), KWOTA_WAL = reW(`(?<![\\d.,])(\\d{1,3}(?:[ .,'’]\\d{3})+|\\d+)(?:[.,](\\d{1,2}))?(?=\\s?(?:,-|\\.-)?\\s?${WAL}(?!\\p{L}))`);
+const TYS_BEZ = /(?<![\d.,])([1-9]\d?)[,'’]((?:\d)\d{2})(?![\d]|[.,]\d)(?!\s*(?:m\b|m2|m²|km|mkw|kw|%))/g;
+export function ujednolic(t) {
+  t = String(t ?? '').replace(/(\d)[\u00a0\u202f\u2009](?=\d)/g, '$1 ').replace(/(?<![\d.,])(\d{1,2})(?:[.,](\d))? ?k(?= ?(?:zł|zl|pln)?(?![\p{L}\d]))/giu, (m, a, b, i, c) => /m|kw/i.test(c.slice(i + m.length, i + m.length + 2)) ? m : `${Number(a) * 1000 + Number(b || 0) * 100} zł`).replace(/(\d+)[.,](\d) ?tys\.?(?!\p{L})(?: ?(?:zł|pln|złotych))?/giu, (m, a, b) => `${Number(a) * 1000 + Number(b) * 100} zł`);
+  t = t.split('\n').map((l) => {
+    if (!/\d/.test(l)) return l; l = l.replace(/(\p{L}{4,}):? ?[-–](\d{3,})/gu, '$1: $2');
+    l = l.replace(PRZED_WAL, (m, w, n, i, c) => /\d\s?$/.test(c.slice(0, i)) ? m : `${n.replace(/[.,\s]+$/, '')} zł`);
+    l = l.replace(KWOTA_WAL, (m, a, b) => a.replace(/[ .,'’]/g, '') + (b && Number(b) ? ',' + b.padEnd(2, '0') : '') + ' ').replace(PO_WAL, 'zł');
+    return /czynsz|najem|najm|wynaj|kaucj|depozyt|opłat|cen[ay]|koszt|rent|odstęp|media/i.test(l) ? l.replace(TYS_BEZ, '$1$2') : l;
+  }).join('\n');
+  return t.replace(/ {2,}/g, ' ');
+}
+// Facebook sam tłumaczy posty i robi to koślawo („komisja od agencji”, „depozyt na bezpieczeństwo”), a część postów jest po ukraińsku albo rosyjsku
+const SLOWNIK = [
+  [/\bkomisj(a|i|ę|ą)\b(?=[^.\n]{0,40}(agen|biur|nieruch|pośred|:|\d|dotyczy|wymag|jest|obowiąz))/giu, 'prowizja'], [/(opłat\p{L}*|usług\p{L}*|wynagrodzeni\p{L}*) (agencyjn\p{L}*|agencji|pośrednika|realtora|rieltora)/giu, 'prowizja'],
+  [/(depozyt|zastaw|zabezpieczenie|wadium|zadatek)(?=( na bezpieczeństwo| zabezpieczając\p{L}*| finansow\p{L}*| pieniężn\p{L}*| kaucj\p{L}*)?\s*[:–-]? ?(\d|wymag|w wysok|zwrotn|jest|równ|jed))/giu, 'kaucja'], [/\bdepozyt na bezpieczeństwo/giu, 'kaucja'],
+  [/(wypożyczenie|dzierżawa|renta|opłata za (najem|wynajem|czynsz))(?=[^\n\d]{0,24}\d)/giu, 'wynajem'], [/(opłat\p{L}*|koszt\p{L}*) (za )?(zarządzani\p{L}*|administracj\p{L}*|budynk\p{L}*)/giu, 'opłata administracyjna'],
+  [/\b(narzędzia|użyteczności|usługi komunalne|opłaty komunalne)(?=\s*[:–-]? ?(ok\p{L}*\.? )?(\d{2,4} ?zł|według|wg|osobno|dodatkowo))/giu, 'media'], [/(według|wg|zgodnie z|po|na podstawie) (wynik\p{L}* |odczyt\p{L}* )?(pomiar\p{L}*|metr\p{L}* zużycia|odczyt\p{L}*|liczb\p{L}*)/giu, 'wg liczników'],
+];
+const WSCHOD = [
+  [/комунальн\p{L}*( платеж\p{L}*| послуг\p{L}*| услуг\p{L}*)?|коммунальн\p{L}*( платеж\p{L}*| услуг\p{L}*)?/giu, 'media'], [/адм[иі]н\p{L}*( оплат\p{L}*| плат\p{L}*| платіж| платеж| збір| сбор)?|чинш\p{L}*( адм\p{L}*)?/giu, 'czynsz administracyjny'], [/кауц\p{L}*|депозит\p{L}*|застав\p{L}*|залог\p{L}*|завдаток/giu, 'kaucja'], [/ком[иі]с\p{L}*|пров[иі]з\p{L}*/giu, 'prowizja'],
+  [/(вартість|стоимость|ціна|цена|плата за)( оренд\p{L}*| аренд\p{L}*| найм\p{L}*)?|оренд\p{L}*(?=[^\n\d]{0,12}\d)|аренд\p{L}*(?=[^\n\d]{0,12}\d)|одстемпн\p{L}*|відступн\p{L}*/giu, 'cena najmu'], [/електр\p{L}*|электр\p{L}*|св[іе]тло|свет(?!\p{L})/giu, 'prąd'], [/(?<!\p{L})газ(?!\p{L})/giu, 'gaz'], [/(?<!\p{L})вод[аиыу](?!\p{L})/giu, 'woda'], [/[іи]нтернет/giu, 'internet'], [/опаленн\p{L}*|отоплен\p{L}*/giu, 'ogrzewanie'], [/см[іи]тт\p{L}*|мусор/giu, 'śmieci'],
+  [/(за|по|згідно) (показник\p{L}*|л[іи]чильник\p{L}*|сч[её]тчик\p{L}*)( л[іи]чильник\p{L}*| сч[её]тчик\p{L}*)?/giu, 'wg liczników'], [/парк\p{L}*|гараж\p{L}*/giu, 'garaż'], [/без (?=prowizja)/giu, 'bez '], [/(?<!\p{L})(та|і|и)(?!\p{L})/giu, 'oraz'], [/(?<!\p{L})на м[іе]сяц\p{L}*/giu, 'miesięcznie'],
+  [/(?<=\d) ?(кв\.? ?м\p{L}*\.?|м2|м²|м\.? ?кв\.?)/giu, ' m²'], [/(\d)[- ]?(х|о?ти|ох|ьох|ми)?[- ]?(к[іо]мнатн\p{L}*|к[іо]мнат\p{L}*)/giu, '$1 pokoje'], [/(\d{1,2})[- ]?(й|ий|ой|му|ому|м)? ?(поверс?[іх]\p{L}*|поверх\p{L}*|этаж\p{L}*)/giu, '$1 piętro'], [/(поверх|этаж):? ?(?=\d)/giu, 'piętro: '], [/балкон\p{L}*/giu, 'balkon'], [/(посудомийн\p{L}*|посудомоечн\p{L}*)( машин\p{L}*)?/giu, 'zmywarka'], [/(без|не\p{L}*)( \p{L}+)? (тварин|животн)\p{L}*/giu, 'bez zwierząt'],
+];
+const OBCA = '\u0001'; // znak na końcu linii przetłumaczonej z ukraińskiego albo rosyjskiego
+export function poPolsku(t, znacz = false) {
+  t = ujednolic(t); for (const [r, z] of SLOWNIK) t = t.replace(r, z); if (!/[\u0400-\u04ff]{3}/.test(t)) return t;
+  return t.split('\n').map((l) => { if (!/[\u0400-\u04ff]{3}/.test(l)) return l; for (const [r, z] of WSCHOD) l = l.replace(r, z); return l.replace(/bez prowizja/g, 'bez prowizji') + (znacz ? OBCA : ''); }).join('\n');
+}
+
 // ---------- rodzaje opłat (kolejność ma znaczenie) ----------
 const KLASY = [
   ['pomin', /omijasz|oszczędz|ubezpiecz|\bOC\b|polis|notari|kara\b|karn|roczn|\/ ?rok|na rok|sprzątani[ea] końc|insurance|rabat|zniżk|gratis|oszczędz|dopłat[ay] do|okazjonaln|odsetk/i],
   ['kaucja', /kaucj|depozyt|deposit/i],
   ['prowizja', /prowizj|wynagrodzeni\w* (dla |do )?(biur|agencj|pośredni|jednoraz)|opłat\w* (dla|do) (biur|agencj|pośredni)|commission|agency fee/i],
-  ['razem', /ze wszystkim|z mediami łącznie|całość w|razem|(?<!wy)łączn|sumaryczn|w sumie|całkowity koszt|all.?in|koszt całk|\btotal/i],
+  ['razem', /ze wszystkim|z mediami łącznie|całość|razem|(?<!wy)łączn|sumaryczn|w sumie|całkowity koszt|all.?in|koszt całk|\btotal/i],
   ['parking', /postojow|parking|garaż|garaz|miejsc\w* (park|post)/i],
   ['komorka', /komórk|piwnic|storage/i],
   ['admMedia', /czynsz\w*( adm\w*)? (i|oraz|\+|z) (zaliczk\w* (na )?)?(\w+ )?(media|opłat)|czynsz ?\/ ?media|dodatkow\w* opłat|opłat\w* dodatkow|pozostał\w* opłat|opłaty? (za )?media i (eksploat|admin)|opłat\w* (eksploatac\w*|administrac\w*) (i|oraz) (zaliczk\w* na )?media|opłat\w* administrac\w* media/i],
   ['adm', /admin|\badm\b|eksploat|wspóln|spółdziel|wspólnot|czynsz dodatkowy|czynsz do |building (maint|serv)/i],
-  ['media', /\bmedi(a|ów)\b|utilities|opłaty licznikowe|\blicznik/i],
+  ['media', /\bmedi(a|ów)\b|utilities|\bbills\b|opłaty licznikowe|\blicznik/i],
   ['najem', /najm|najem|odstępn|odstepn|wynajm|wynajem|wynajęci|opłat[ay] za (mieszkanie|lokal)|dla właściciela|\brent\b|basic fee|apartment fee/i],
   ['prad', /prąd|\bprad\b|energi|electric/i],
   ['internet', /internet|światłow|swiatlow|telewiz|\btv\b|wi-?fi/i],
@@ -42,7 +77,7 @@ const KLASY = [
   ['cena', /\bcen[aęy]\b|\bkoszt|kwota|opłat[ay]\b|oplat[ay]\b|\bprice\b/i],
 ];
 const MEDIA_SLOWA = [['prąd', /prąd|\bprad\b|elektryk|energi|electric/i], ['woda', /\bwod[aęyo]/i], ['ogrzewanie', /ogrzew|\bCO\b|c\.o\./], ['gaz', /\bgaz(u|em)?\b/i],
-  ['internet', /internet/i], ['śmieci', /śmieci|\bodpad/i], ['media', /\bmedi(a|ów)\b(?! społ| expert| markt)|bieżące opłaty|\brachunki\b/i]];
+  ['internet', /internet/i], ['śmieci', /śmieci|\bodpad/i], ['media', /\bmedi(a|ów)\b(?! społ| expert| markt)|bieżące opłaty|\brachunki\b|utilities|\bbills\b/i]];
 const NAZWY = { najem: 'Najem', adm: 'Czynsz administracyjny', admMedia: 'Czynsz z mediami', media: 'Media', prad: 'Prąd', internet: 'Internet', gaz: 'Gaz', ogrzewanie: 'Ogrzewanie',
   woda: 'Woda', smieci: 'Śmieci', parking: 'Miejsce postojowe', komorka: 'Komórka lokatorska' };
 const klasa = (t) => { for (const [k, r] of KLASY) if (r.test(t)) return k; return null; };
@@ -78,8 +113,8 @@ function kwotyZ(s, gola) {
 }
 // tekst w obcym języku (te same opłaty powtórzone po angielsku albo ukraińsku) liczy się tylko wtedy, gdy nie ma polskiego
 const OBCY = /[\u0400-\u04ff]{3}|\b(the|rent|fees?|deposit|utilit\w*|monthly|month|electricity|commission|charges?|costs?|parking space|total|approx\w*|refundable|additional|with|and|for|people|person|garage|lease|available|consumption|landlord|agency)\b/i;
-const POLSKI = /[ąćęłńśźż]|\b(czynsz\w*|kaucja|media|opata|prowizja|wynajem|najem|zwrotna|razem|gaz|garaz|internet i|depozyt)\b/i;
-const obca = (l) => OBCY.test(l) && !POLSKI.test(l.replace(/zł/g, ''));
+const POLSKI = /[ąćęłńśźż]|\b(cen[ay]|kawalerk\w*|pokoj\w*|mieszkani\w*|czynsz\w*|kaucja|media|opata|prowizja|wynajem|najem|zwrotna|razem|gaz|garaz|internet i|depozyt)\b/i;
+const obca = (l) => l.includes('\u0001') || OBCY.test(l) && !POLSKI.test(l.replace(/zł/g, ''));
 
 // dzieli po „+” poza nawiasami
 function czesci(l) { const w = []; let g = 0, od = 0; for (let i = 0; i < l.length; i++) { if (l[i] === '(') g++; else if (l[i] === ')') g = Math.max(0, g - 1); else if (l[i] === '+' && !g && l[i + 1] !== '/' && !/\d$/.test(l.slice(0, i)) || (l[i] === '+' && !g && /\d$/.test(l.slice(0, i)) && /^\s*(ok |około )?[\d\p{Ll}]/u.test(l.slice(i + 1)))) { w.push(l.slice(od, i)); od = i + 1; } } w.push(l.slice(od));
@@ -93,10 +128,19 @@ const PUSTE = /^[\s\d.,:;()*•–—\-/&=~>|]*(?:(?:ok|około|okolo|ca|to|od|do
 const MED = ['media', 'prad', 'internet', 'gaz', 'ogrzewanie', 'woda', 'smieci'];
 const zMediami = (t) => /(,| i | oraz | z | wraz|\/|\+)[^:]{0,34}(\bmedi(a|ów|ami)\b|prąd|energi)/i.test(bezNaw(t)) && !/(\bmedi(a|ów|ami)\b|prąd|energi\S*)[^,]{0,22}(wg|według|zuży|licznik|osobno|dodatkowo)/i.test(t);
 
+// cytaty mają być dosłowne: linia po ujednoliceniu → linia z ogłoszenia
+function oryginaly(tekst) {
+  const w = new Map(); const a = naTekst(tekst).split('\n'), b = poPolsku(naTekst(tekst)).split('\n'); if (a.length !== b.length) return w;
+  a.forEach((x, i) => { if (x === b[i]) return; const p = linie(b[i]), o = linie(x); p.forEach((q, j) => w.set(q.replace(/(\p{L}{4,})(\d{3,})/gu, '$1 $2').slice(0, 260), (p.length === o.length ? o[j] : x).slice(0, 260))); }); return w;
+}
 export function pozycje(tekst) {
-  const poz = [], zuzycie = [], wCenie = new Set(), jest = new Set(); let ls = linie(tekst.replace(/(\p{L}{4,})(\d{3,})/gu, '$1 $2'));
+  const poz = [], zuzycie = [], wCenie = new Set(), jest = new Set(); let ls = linie(poPolsku(naTekst(tekst), true).replace(/(\p{L}{4,})(\d{3,})/gu, '$1 $2'));
   const polskie = ls.some((l) => !obca(l) && /\d{3} ?(zł|zl|pln)/i.test(l) && /czynsz|najem|najm|odstęp|kaucj|opłat|cena|koszt/i.test(l));
-  if (polskie) ls = ls.filter((l) => !obca(l));
+  if (polskie) { // ten sam cennik bywa powtórzony po angielsku albo ukraińsku; zostaje tylko to, czego nie ma po polsku
+    const kw = new Set(), kla = new Set(); for (const l of ls) if (!obca(l)) for (const c of czesci(l)) for (const a of kwotyZ(c, false)) { kw.add(a.kwota); kla.add(klasa(bezNaw(c))); }
+    ls = ls.filter((l) => { if (!obca(l)) return true; const a = kwotyZ(l, false); const k = klasa(bezNaw(l)); return a.length === 1 && !kw.has(a[0].kwota) && ['adm', 'admMedia', 'kaucja', 'prowizja', 'najem', 'media', 'parking'].includes(k) && !kla.has(k) && !(k === 'adm' && kla.has('admMedia')) && !(k === 'adm' && kla.has('czynsz')) || a.length === 1 && (k === 'kaucja' && !kla.has('kaucja') || ['najem', 'cena'].includes(k) && !['najem', 'cena', 'razem', 'czynsz', null].some((x) => kla.has(x))); });
+  }
+  ls = ls.map((l) => l.replaceAll(OBCA, '').trim()).filter(Boolean);
   ls.forEach((linia0, nr) => {
     const linia = linia0.replace(/(^|\s)plus (?=\S)/gi, '$1+ ').replace(/(?<![\d.,])(?:od )?\d{2,4} ?(?:zł|pln)? ?(?:[-–]|do) ?(\d{2,4}) ?(?=zł|pln)/gi, 'ok $1 ')
       .replace(/\(([^()]*)\)/g, (m, x) => (x.match(/\d{2,} ?(?:zł|zl|pln)|\p{L} \d{3,5}(?!\d)/giu) || []).length > 1 && /najem|czynsz/i.test(x) ? `, ${x}` : m);
@@ -118,10 +162,13 @@ export function pozycje(tekst) {
           if (!kl && i > 0 && !PUSTE.test(pr)) { kl = klasa(bezNaw(pr)); et = pr; }
           if (!kl && ci === 0 && i === 0 && nr && ls[nr - 1].length < 80 && !kwotyZ(ls[nr - 1], false).length) { kl = spr(ls[nr - 1], true); et = ls[nr - 1]; }
         }
-        const tylkoOplaty = /^[\s•*\-–]*(miesięczne |stałe |pozostałe )?opłat[ya][^:\d]{0,20}:?\s*(ok|około|ca)?\s*$/i.test(pr); if (kl === 'cena' && tylkoOplaty && i === 0 && ile.length === 1 && cz.length === 1) kl = 'admMedia';
+        const tylkoOplaty = /^[\s•*\-–]*((miesięczne|stałe|pozostałe|szacowan[ey]|szacunkowe|orientacyjne|comiesięczne|inne) )*opłat[ya][^:\d]{0,20}:?\s*(ok|około|ca)?\s*$/i.test(pr); if (kl === 'cena' && tylkoOplaty && i === 0 && (ile.length === 1 && !formula || ci > 0)) kl = 'admMedia';
         if (/w tej kwocie|zawart\p{L}* (jest|są)|w tym (jest )?zaliczk/iu.test(pr)) kl = 'pomin';
         if (!kl && ci === 0 && i === 0 && formula && a.kwota >= 800) kl = 'najem';
-        if ((!kl || kl === 'cena' || kl === 'najem') && /^\W*(w tym|zawiera|wszystk|all|ze wszystk)/i.test(po)) kl = 'razem'; if (/^\s*(zł)?\s*(za|to) wszystk|^\W*(razem|łącznie|całość)\b/i.test(po)) kl = 'razem';
+        if ((!kl || kl === 'cena' || kl === 'najem') && /^\W*(w tym|zawiera|wszystk|all|ze wszystk)/i.test(po) && !(kl === 'najem' && /^\W*(w tym|zawiera)/i.test(po) && /dodatkowo|opłat\p{L}* administr|czynsz adm/iu.test(ls.slice(nr + 1, nr + 5).join(' ')))) kl = 'razem'; { const wN = /^\s*(?:zł)?\s*\(\s*(najem|odstępne|najmu|czynsz (?:adm|najmu)\p{L}*)/iu.exec(po); if (wN) kl = /adm/i.test(wN[1]) ? kl === 'admMedia' ? kl : 'adm' : 'najem'; } if (/^\s*(zł)?\s*(za|to) wszystk|^\W*(razem|łącznie|całość)\b/i.test(po)) kl = 'razem';
+        // „2600 + 680”: druga kwota bez podpisu to opłaty do czynszu
+        if (!kl && ci > 0 && PUSTE.test(pr) && !kwotyZ(cz[ci - 1], false).length) { const k = klasa(cz[ci - 1]); if (['parking', 'komorka'].includes(k)) kl = k; }
+        let bezPodpisu = false; if (!kl && ci > 0 && formula && a.kwota >= 150 && a.kwota <= 2500 && !/\p{L}{3}/u.test(c.slice(0, a.od)) && !/^\W*(zł)?\W*\p{L}{3}/u.test(po)) { kl = 'adm'; bezPodpisu = true; }
         if (kl === 'razem' && /opłat\w*[^:]{0,30}(administr|media)|czynsz\w* (i|oraz) media|dodatkow\w* opłat|opłat\w* dodatkow/i.test(pr) && !/miesięczn\w+ koszt|najm|wynajm/i.test(pr)) kl = 'admMedia';
         if (a.kwota < 20 && kl !== 'prad' && kl !== 'gaz') return; if (a.gola && !kl && !(ci === 0 && formula)) return;
         if (kl === 'razem' && MEDIA_SLOWA.some(([n, r]) => n !== 'media' && r.test(bezZam(pr))) && !/opłat|koszt|czynsz|najm|najem|mieszkani/i.test(pr)) kl = 'media';
@@ -130,8 +177,8 @@ export function pozycje(tekst) {
         if (kl === 'media' || MED.includes(kl)) { const mm = MEDIA_SLOWA.filter(([n, r]) => n !== 'media' && r.test(kl === 'media' && /razem|(?<!wy)łącznie/i.test(pr) ? linia.slice(Math.max(0, linia.search(/prąd|gaz|wod|ogrz|energ/i))) : bezNaw(et))).map(([n]) => n); if (mm.length > 1) { nazwa = mm; kl = 'media'; } }
         const okol = linia.slice(Math.max(0, linia.indexOf(c)), linia.indexOf(c) + a.do + 28); const lok = c.slice(Math.max(0, i ? ile[i - 1].do : 0), a.do + pierwszyKaw(po).length);
         const extra = ['parking', 'komorka'].includes(kl); const opcja = OBOWIAZEK.test(lok) || (extra && OBOWIAZEK.test(linia)) ? false : (extra ? OPCJA : OPCJA_M).test(lok) || (extra && (OPCJA_M.test(linia) || !(zPlus || formula || /(najm|najem|odstępn|wynaj)\p{L}*[^.]{0,25}\d{3,4} ?(zł|pln)?[^.]*czynsz|czynsz[^.]*\d{3} ?(zł|pln)[^.]*(postoj|garaż|park)/iu.test(linia))));
-        const os = /^\s*(zł|pln)?\s*(\/|od|za|na)? ?(1 ?|jedną |jednej )?os(ob|\b|\.)/i.test(po) && !/^\W*(dla|przy)/i.test(po) && /^\s*(\/|od|za|na) ?/i.test(po) || /^\s*\/ ?(mies\p{L}*|m-c)\.? ?\/ ?os/iu.test(po);
-        poz.push({ k: kl, kwota: zaokr(a.kwota), okolo: OKOLO.test(bezNaw(bl || pr).slice(-40)) || /^\s*(ok|około)\b/i.test(pr), opcja, niejasne: extra && opcja && !OPCJA.test(linia), naOsobe: os, wNaw: bezNaw(c)[a.od] === ' ', media: nazwa, plus: zPlus || formula, cz: ci, czesc: c, lok: c.slice(i ? ile[i - 1].do : 0, ile[i + 1]?.od ?? c.length), cytat: linia0.slice(0, 260), po, linia, nr, i: poz.length });
+        const os = /^\s*(zł|pln)?\s*(\/|od|za|na)? ?(1 ?|jedną |jednej )?os(ob|\b|\.)/i.test(po) && !/^\W*(dla|przy)/i.test(po) && /^\s*(\/|od|za|na) ?/i.test(po) || /^\s*(zł|pln)?\s*(\/ ?)?(mies\p{L}*|m-?c|msc)\.? ?(\/|od|za|na) ?(1 |jedn\p{L}* )?os/iu.test(po);
+        poz.push({ bezPodpisu, gola: !!a.gola, k: kl, kwota: zaokr(a.kwota), okolo: OKOLO.test(bezNaw(bl || pr).slice(-40)) || /^\s*(ok|około)\b/i.test(pr), opcja, niejasne: extra && opcja && !OPCJA.test(linia), naOsobe: os, wNaw: bezNaw(c)[a.od] === ' ', media: nazwa, plus: zPlus || formula, cz: ci, czesc: c, lok: c.slice(i ? ile[i - 1].do : 0, ile[i + 1]?.od ?? c.length), cytat: linia0.slice(0, 260), po, linia, nr, i: poz.length });
       });
       // media bez kwoty: „+ prąd”, „prąd wg zużycia”, „dodatkowo płatne: internet oraz prąd”
       for (const [n, r] of [['prąd', /prąd[^,.;()]{0,12}(wg|według)\b/i], ['gaz', /\bgaz[^,.;()]{0,12}(wg|według)\b/i]]) if (r.test(ile.length ? c.slice(ile.at(-1).do) : c)) zuzycie.push(n);
@@ -218,7 +265,7 @@ export function koszty(tekst, portal = {}) {
     else if (nO && nO.kwota < najem - 5 && poz.some((p) => p.k === 'parking' && blisko(nO.kwota + p.kwota, najem, 1))) { for (const p of poz) if (p.k === 'parking' && blisko(nO.kwota + p.kwota, najem, 1)) p.opcja = false; najem = nO.kwota; nz = 'opis'; nc = nO; }
     else if (nO && nO.kwota < najem - 5) { const a = admK.filter((p) => p.kwota !== nO.kwota).at(0)?.kwota || 0; if ([a, a + mSum, mSum].some((x) => x && blisko(nO.kwota + x, najem))) { najem = nO.kwota; nz = 'opis'; nc = nO; pf.adm = null; } }
   } else {
-    const kand = nO || zn('czynsz', (x) => x.kwota >= 800 && poz.some((y) => y !== x && ['adm', 'admMedia', 'media', 'czynsz'].includes(y.k) && y.kwota < x.kwota)) || poz.find((x) => (x.k === 'cena' || x.k === null) && x.kwota >= 800 && x.kwota <= 30000) || (poz.some((x) => x.k === 'czynsz' && x.plus) ? null : zn('czynsz', (x) => x.kwota >= 800));
+    const kand = nO || zn('czynsz', (x) => x.kwota >= 800 && poz.some((y) => y !== x && ['adm', 'admMedia', 'media', 'czynsz'].includes(y.k) && y.kwota < x.kwota)) || poz.find((x) => (x.k === 'cena' || x.k === null) && x.kwota >= 800 && x.kwota <= 30000) || (poz.some((x) => x.k === 'czynsz' && x.plus && x.cz > 0) ? null : zn('czynsz', (x) => x.kwota >= 800));
     if (kand) { najem = kand.kwota; nz = 'opis'; nc = kand; }
   }
   if (nc) nc.uzyta = true;
@@ -242,6 +289,7 @@ export function koszty(tekst, portal = {}) {
     const ten = med.find((p) => blisko(p.fin, S, 1) || blisko(p.kwota, S, 1)); if (ten) { med = med.filter((p) => p !== ten); adm = { k: 'admMedia', p: ten, kwota: ten.fin, z: 'portal', uwaga: ten.uw }; }
     else if (!(med.length > 1 && blisko(mSum, S))) adm = { k: 'adm', kwota: S, z: 'portal', p: null };
   }
+  if (adm?.p?.bezPodpisu) adm.uwaga = [adm.uwaga, 'W ogłoszeniu nie napisano, za co jest ta kwota.'].filter(Boolean).join(' ');
   if (adm) dodaj(adm.k, adm.kwota, adm.z, adm.p, adm.uwaga ? { uwaga: adm.uwaga } : {}); if (adm?.p && adm.z === 'portal') skl.at(-1).okolo = !!adm.p.okolo;
   // „czynsz i media: 600 (w tym prąd 200)” – to, co jest już w środku, nie dolicza się drugi raz
   if (adm?.k === 'admMedia') med = med.filter((p) => p.nr !== adm.p?.nr || !p.wNaw || p.media);
@@ -279,7 +327,12 @@ export function koszty(tekst, portal = {}) {
   }
   const prow = prowizja(ls, poz, najem, pf.bezProwizji); const podane = razemy.filter((r) => r.kwota >= (najem || 0) * .9)[0];
   const start = razem && kaucja?.kwota != null ? zaokr(razem + kaucja.kwota + (prow?.kwota || 0)) : null;
-  return { skladniki: skl, razem, okolo: liczone.some((s) => s.okolo), dolicz: dol, brak, wCenie: wCenie.filter((x) => !(x === 'miejsce postojowe' && maja.has('parking'))), podaneRazem: podane && razem && !razemy.some((r) => blisko(r.kwota, razem, 6)) ? { kwota: podane.kwota, cytat: podane.cytat } : null, kaucja, prowizja: prow, start };
+  // kwoty z opisu, które do niczego nie trafiły: lepiej je pokazać niż twierdzić, że ich nie ma
+  const znane = [razem, kaucja?.kwota, prow?.kwota, start, pf.najem, pf.adm, pf.kaucja, ...skl.flatMap((s) => [s.kwota, s.inna]), ...razemy.map((r) => r.kwota)].filter(Boolean); const cytaty = new Set(skl.map((s) => s.cytat)); const tylkoNr = new Set();
+  const wOr = oryginaly(tekst), or = (c) => c && (wOr.get(c) || c); for (const x of [...skl, kaucja, prow]) if (x?.cytat) x.cytat = or(x.cytat);
+  const niejasne = poz.filter((p) => (najem ? p.k === null && !p.gola && p.kwota >= 100 && p.kwota < 10000 : p.kwota >= 300) && p.k !== 'pomin' && !znane.some((z) => blisko(z, p.kwota, 1)) && !cytaty.has(p.cytat) && !tylkoNr.has(p.nr) && tylkoNr.add(p.nr)).map((p) => p.cytat);
+  if (!najem) for (const l of ls) if (/\d{3}/.test(l) && /zł|cen|czynsz|najem|najm|opłat|koszt/i.test(l) && !/\d{3}[ -]?\d{3}[ -]?\d{3}/.test(l) && !poz.some((p) => p.cytat === l.slice(0, 260)) && niejasne.length < 4) niejasne.push(l.slice(0, 260));
+  return { niejasne: niejasne.slice(0, 4).map(or), skladniki: skl, razem, okolo: liczone.some((s) => s.okolo), dolicz: dol, brak, wCenie: wCenie.filter((x) => !(x === 'miejsce postojowe' && maja.has('parking'))), podaneRazem: podane && razem && !razemy.some((r) => blisko(r.kwota, razem, 6)) ? { kwota: podane.kwota, cytat: or(podane.cytat) } : null, kaucja, prowizja: prow, start };
 }
 const zuzyciePewne = (ls, z) =>  { const r = MEDIA_SLOWA.find(([n]) => n === z)?.[1]; return ls.some((l) => { const m = /(wg|według) (odczyt\w* |faktyczn\w* |rzeczywist\w* |indywid\w* )?(zuży|licznik|wskaz|taryf)/i.exec(l); return m && r?.test(bezNaw(l.slice(Math.max(0, m.index - 160), m.index)).split(/\.\s*|;/).pop()) && !/zaliczk|zawier|w tym/i.test(l.slice(0, m.index)); }) || ls.some((l) => /licznik\w*:/i.test(l) && r?.test(l)); };
 const duza = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -296,8 +349,8 @@ const PIETRA = [['pierwsz', 1], ['drug', 2], ['trzeci', 3], ['czwart', 4], ['pi�
 const mianownik = (n) => / /.test(n) ? n : n.replace(/([sc]k)iej$/, '$1a').replace(/([gk])iej$/, '$1a').replace(/([^gk])iej$/, '$1ia').replace(/([^i])ej$/, '$1a');
 const bezKrzyku = (n) => n === n.toUpperCase() && n.length > 3 ? n.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (x) => x.toUpperCase()).replace(/\b(Ii|Iii)\b/g, (x) => x.toUpperCase()) : n;
 export function fakty(tytul, tekst) {
-  const c = naTekst(`${tytul || ''}\n${tekst || ''}`); const f = {};
-  let m = /(?<![\d,.])(\d{2,3}(?:[.,]\d{1,2})?)\s*(?:m2|m²|m ?kw|mkw|metr\w* kw|metr[oó]w|m(?=[\s,.]))/i.exec(c); if (m) { const n = Number(m[1].replace(',', '.')); if (n >= 10 && n <= 400) f.metraz = n; }
+  const c = poPolsku(naTekst(`${tytul || ''}\n${tekst || ''}`)); const f = {};
+  let m = /(?<![\d,.])(\d{2,3}(?:[.,]\d{1,2})?)\s*(?:m2|m²|m ?kw|mkw|metr\w* kw|metr[oó]w|sqm|sq\.? ?m\w*|m(?=[\s,.]))/i.exec(c); if (m) { const n = Number(m[1].replace(',', '.')); if (n >= 10 && n <= 400) f.metraz = n; }
   m = /(?<!\d)([1-6])[ -]*(?:osobn\w* |oddzieln\w* )?pok(?:oj|ó|\b)/i.exec(c) || /(jedno|dwu|trzy|cztero|pięcio)[ -]?pokoj/i.exec(c) || /(?<!\d)([1-6])[ -]room/i.exec(c);
   if (m) f.pokoje = Number(m[1]) || LICZEBNIKI[m[1].toLowerCase()]; else if (/kawalerk|\bstudio\b/i.test(c)) f.pokoje = 1;
   m = /(?<!\d)(\d{1,2})\.?(?:-?(?:szym|gim|cim|tym|ym|im))? ?(?:pi[eę]tr|p\.)/i.exec(c) || /pi[eę]tro:? ?(\d{1,2})/i.exec(c);

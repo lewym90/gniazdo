@@ -66,7 +66,7 @@ export async function pobierz(url, { typ = 'text/html,application/xhtml+xml', ma
 // ---------- wspólne ----------
 const meta = (h, n) => { const m = new RegExp(`<meta[^>]*(?:property|name)=["']${n}["'][^>]*>`, 'i').exec(h); const c = m && /content=("([^"]*)"|'([^']*)')/i.exec(m[0]); return c ? odkoduj(c[2] ?? c[3]).trim() : null; };
 const metaWsz = (h, n) => [...h.matchAll(new RegExp(`<meta[^>]*property=["']${n}["'][^>]*content=["']([^"']+)["']`, 'gi'))].map((m) => odkoduj(m[1]));
-function jsonLd(h) {
+export function jsonLd(h) {
   const w = []; const idz = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(idz); w.push(o); for (const k in o) if (typeof o[k] === 'object') idz(o[k]); };
   for (const m of h.matchAll(/<script[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { idz(JSON.parse(m[1])); } catch { /* */ } }
   return w;
@@ -116,7 +116,7 @@ function olx(h) {
 }
 
 // ---------- Gratka i Morizon (ta sama platforma) ----------
-function nuxt(h) {
+export function nuxt(h) {
   const m = /id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(h); if (!m) return null; const a = JSON.parse(m[1]); const memo = new Map();
   const r = (i) => { if (typeof i !== 'number' || i < 0) return null; if (memo.has(i)) return memo.get(i); const v = a[i]; if (v === null || typeof v !== 'object') return v;
     if (Array.isArray(v)) { if (typeof v[0] === 'string') return /Reactive|Ref|Raw/.test(v[0]) ? r(v[1]) : v[0] === 'Date' ? v[1] : null; const o = []; memo.set(i, o); for (const x of v) o.push(r(x)); return o; }
@@ -159,7 +159,7 @@ function ogolny(h, url, portal) {
     const t = meta(h, 'og:title') || ''; w.ulica = /ulica ([^,]+)/.exec(t)?.[1]; if (w.ulica) w.ulica = ulicaZ(w.ulica.trim()); const lo = (par.Lokalizacja || '').split(',').map((x) => x.trim()).filter(Boolean); w.miasto = lo[1] || (/Kraków/.test(t) ? 'Kraków' : null); w.dzielnica = lo[2]; w.okolica = lo[3] !== w.ulica?.slice(4) ? lo[3] : null;
   } else if (portal === 'adresowo') {
     opis = /<p id="description"[^>]*>([\s\S]*?)<\/p>/.exec(h)?.[1]; const t = naTekst(h).replace(/\s+/g, ' '); aktywne = !/Ogłoszenie (wstrzymane|nieaktualne|zakończone|archiwalne)/i.test(t);
-    const tt = naTekst(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(h)?.[1]) + ' ' + (meta(h, 'og:title') || ''); w.pokoje = Number(/-(\d)-pokojow/.exec(url)?.[1]) || (/kawalerk/.test(url) ? 1 : null); w.najem = liczba(/([\d ]{3,7}) ?zł/.exec(tt)?.[1]) || liczba(/([\d ]{3,7}) zł \/ miesiąc/.exec(t)?.[1]); w.adm = liczba(/\+ opłaty ([\d ]+) zł/.exec(t)?.[1]); w.kaucja = liczba(/Kaucja ([\d ]+) zł/.exec(t)?.[1]);
+    const tt = naTekst(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(h)?.[1]) + ' ' + (meta(h, 'og:title') || ''); w.pokoje = Number(/-(\d)-pokojow/.exec(url)?.[1]) || (/kawalerk/.test(url) ? 1 : null); w.najem = liczba(/([\d ]{3,7}) ?zł/.exec(tt)?.[1]) || liczba(/([\d ]{3,7}) zł \/ miesiąc/.exec(t)?.[1]); w.adm = liczba(/\+ opłaty ([\d ]+) zł/.exec(t)?.[1]); w.kaucja = liczba(/Kaucja ([\d ]+) zł/.exec(t)?.[1]); const gl = /miesiąc(?: \+ opłaty [\d ]+ zł)? (\d{2,3}(?:,\d+)?) m²(?: \d+ pok\p{L}*)?(?: (\d+) piętro| (parter))?/u.exec(t); if (gl) { w.metraz = liczba(gl[1]); if (gl[2] || gl[3]) w.pietro = Number(gl[2] || 0); }
     const sr = adr?.streetAddress || ''; w.ulica = /((?:ul|al|os|pl)\. [^,]+)/.exec(sr)?.[1]; w.miasto = 'Kraków'; w.dzielnica = /Kraków ([^,]+)/.exec(sr)?.[1]; if (!/krak/i.test(sr)) { w.miasto = null; w.dzielnica = null; }
     zdj = [...new Set([...h.matchAll(/src="(https:\/\/s\d?\.adresowa\.pl\/oi\/[^"]*xbig[^"]*)"/g)].map((m) => m[1]))].concat(zdj); zdj = zdj.filter((x, i, a) => a.findIndex((y) => y.split('_xbig')[0] === x.split('_xbig')[0]) === i); w.kto = /bez pośrednik|od właściciela/i.test(tt + t.slice(0, 6000)) ? 'właściciel' : null;
   } else {

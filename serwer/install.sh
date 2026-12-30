@@ -86,7 +86,9 @@ rm -rf "$TMP"
 # --- konto systemowe i dane ---
 id gniazdo >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$DANE" --shell /usr/sbin/nologin gniazdo
 chown -R gniazdo:gniazdo "$DANE"; chmod 750 "$DANE"
-( umask 077; printf 'PORT=%s\nGNIAZDO_DANE=%s\n' "$PORT" "$DANE" > "$ENVF" )
+# połączenie z Gońcem (jeśli ustawione poleceniem „gniazdo whatsapp”) zostaje
+WA=$(grep -E '^GONIEC_(URL|KLUCZ)=' "$ENVF" 2>/dev/null || true)
+( umask 077; printf 'PORT=%s\nGNIAZDO_DANE=%s\n%s\n' "$PORT" "$DANE" "$WA" > "$ENVF" )
 
 cat > /etc/systemd/system/gniazdo.service <<EOF
 [Unit]
@@ -128,6 +130,16 @@ case "\${1:-pomoc}" in
     curl -fsS --max-time 10 "http://127.0.0.1:\$PORT/zdrowie"; echo
     echo "Zdjęcia: \$(du -sh \$DANE/zdjecia 2>/dev/null | cut -f1)   wolne na dysku: \$(df -h --output=avail / | tail -1 | tr -d ' ')" ;;
   haslo) pytaj_o_haslo zmiana ;;
+  whatsapp)
+    command -v goniec >/dev/null && [ -f /etc/goniec.env ] || { echo "Nie ma tu Gońca."; exit 1; }
+    GP=\$(grep '^GONIEC_PORT=' /etc/goniec.env | cut -d= -f2)
+    # tylko dwa polecenia samego Gońca: nowy kanał „gniazdo” albo nowy klucz do niego; innych kanałów nie rusza
+    W=\$(goniec kanal gniazdo "Gniazdo" 2>&1 || true); K=\$(grep -oE 'gon_[A-Za-z0-9_-]+' <<<"\$W" | head -1 || true)
+    if [ -z "\$K" ]; then W=\$(goniec klucz gniazdo 2>&1 || true); K=\$(grep -oE 'gon_[A-Za-z0-9_-]+' <<<"\$W" | head -1 || true); fi
+    [ -n "\$K" ] || { echo "Goniec nie założył kanału:"; echo "\$W"; exit 1; }
+    ( umask 077; { grep -vE '^GONIEC_|^\$' $ENVF; echo "GONIEC_URL=http://127.0.0.1:\$GP"; echo "GONIEC_KLUCZ=\$K"; } > $ENVF.nowy ); mv $ENVF.nowy $ENVF
+    systemctl restart gniazdo
+    if curl -fsS --max-time 90 -X POST "http://127.0.0.1:\$GP/wyslij" -H "Authorization: Bearer \$K" -H 'content-type: application/json' -d '{"tekst":"Tu Gniazdo. Będę pisać o nowych mieszkaniach."}' >/dev/null; then echo "Gotowe. W WhatsAppie masz grupę Gniazdo z pierwszą wiadomością."; else echo "Kanał jest, ale wiadomość nie wyszła. Sprawdź: goniec stan"; fi ;;
   aktualizuj) exec bash -c "curl -fsSL https://raw.githubusercontent.com/lewym90/gniazdo/main/serwer/install.sh | bash" ;;
   dziennik) journalctl -u gniazdo -n "\${2:-40}" --no-pager ;;
   odinstaluj)
@@ -141,6 +153,7 @@ case "\${1:-pomoc}" in
   *) cat <<'POMOC'
 gniazdo stan          – czy działa, miejsce na dysku
 gniazdo haslo         – zmiana hasła
+gniazdo whatsapp      – powiadomienia o nowych mieszkaniach przez Gońca
 gniazdo aktualizuj    – nowa wersja z GitHuba
 gniazdo dziennik [n]  – ostatnie wpisy dziennika
 gniazdo odinstaluj    – usuwa Gniazdo z serwera (gdy mieszkanie już znalezione)

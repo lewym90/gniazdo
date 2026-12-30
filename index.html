@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="ikony/ikona-180.png">
 <link rel="icon" type="image/png" href="ikony/ikona-32.png">
 <link rel="preload" href="fonty/latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=1.1.1">
+<link rel="stylesheet" href="css/app.css?v=1.2.0">
 </head>
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
@@ -27,7 +27,7 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
   <symbol id="i-tel" viewBox="0 0 24 24"><path d="M6 4h3l1.6 4.2-2 1.500a11 11 0 0 0 5.7 5.700l1.5-2L20 15v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4 6.2 2 2 0 0 1 6 4Z"/></symbol>
-  <symbol id="i-foto" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4 3.5 2.500L16 12l4.5 4"/></symbol>
+  <symbol id="i-praca" viewBox="0 0 24 24"><path d="M5 16V6.5A1.5 1.5 0 0 1 6.500 5h11A1.500 1.500 0 0 1 19 6.500V16M2.500 19h19l-1.500-3H4z"/></symbol><symbol id="i-foto" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4 3.5 2.500L16 12l4.5 4"/></symbol>
   <symbol id="i-dalej" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
   <symbol id="i-wstecz" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
 </defs></svg>
@@ -53,11 +53,13 @@
   </header>
   <nav class="filtry" id="filtry">
     <div class="zakladki" role="tablist">
-      <button role="tab" data-z="wszystkie">Wszystkie <b></b></button>
+      <button role="tab" data-z="znalezione">Znalezione <b></b></button>
+      <button role="tab" data-z="wszystkie">Zapisane <b></b></button>
       <button role="tab" data-z="ulubione">Ulubione <b></b></button>
       <button role="tab" data-z="odpadly">Odpadły <b></b></button>
     </div>
-    <label class="kolejnosc"><span class="ukryj">Kolejność</span><select id="kolejnosc"><option value="nowe">Najnowsze</option><option value="tanie">Najtańsze</option><option value="duze">Największe</option><option value="blisko">Najbliżej Rynku</option></select><svg aria-hidden="true"><use href="#i-dalej"/></svg></label>
+    <button class="kryteria" id="btn-szukam" hidden><svg aria-hidden="true"><use href="#i-ust"/></svg><span>Czego szukamy</span></button>
+    <label class="kolejnosc"><span class="ukryj">Kolejność</span><select id="kolejnosc"><option value="nowe">Najnowsze</option><option value="tanie">Najtańsze</option><option value="duze">Największe</option><option value="blisko">Najbliżej Rynku</option><option value="praca">Z miejscem do pracy</option></select><svg aria-hidden="true"><use href="#i-dalej"/></svg></label>
   </nav>
   <section id="pomoc" class="pomoc"></section>
   <section id="lista" class="lista" aria-live="polite"></section>
@@ -71,6 +73,6 @@
 <dialog id="galeria" class="galeria" aria-label="Zdjęcia"></dialog>
 <input type="file" id="plik" accept="image/*" multiple hidden>
 <div id="toast" class="toast" role="status" popover="manual"></div>
-<script src="js/app.js?v=1.1.1" type="module"></script>
+<script src="js/app.js?v=1.2.0" type="module"></script>
 </body>
 </html>

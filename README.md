@@ -21,6 +21,10 @@ Instalator dotyka tylko swoich rzeczy (`/opt/gniazdo`, `/var/lib/gniazdo`, `/etc
 | `gniazdo dziennik` | ostatnie wpisy dziennika |
 | `gniazdo odinstaluj` | usuwa Gniazdo z serwera, gdy mieszkanie już znalezione |
 
+## Szukanie
+
+Serwer sam przegląda OLX, Otodom, Gratkę, Morizon, Nieruchomości-online, Domiportę i Adresowo. Pasujące mieszkania trafiają do zakładki „Znalezione”. Kryteria zmienisz przyciskiem pod zakładkami. Powiadomienia na WhatsApp włącza na serwerze polecenie `gniazdo whatsapp` (potrzebny Goniec).
+
 ## Facebook
 
 Facebook pokazuje ogłoszenia tylko zalogowanym. Zrób zrzut ekranu posta i dodaj go przyciskiem „Z Facebooka” albo skopiuj tekst posta i dotknij „Wklej link”. Zrzuty czyta Twój serwer.
