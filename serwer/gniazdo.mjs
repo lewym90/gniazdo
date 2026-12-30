@@ -1,0 +1,226 @@
+// Gniazdo — serwer. Bez zewnętrznych bibliotek: node:http, node:sqlite, node:crypto.
+// Dostaje link do ogłoszenia, czyta je w całości, liczy koszty, zapisuje zdjęcia i oddaje wszystko aplikacji.
+// Uruchomienie: PORT=19020 GNIAZDO_DANE=/var/lib/gniazdo node gniazdo.mjs
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { czytaj, pobierz, linkiZ, portalZ, kluczZ, zTresci, odRynku, BladCzytania } from './czytnik.mjs';
+
+export const WERSJA = '1.0.0';
+const PORT = Number(process.env.PORT || 19020);
+const DANE = process.env.GNIAZDO_DANE || './dane';
+const ORIGINS = (process.env.GNIAZDO_ORIGINS || 'https://lewym90.github.io,http://localhost:8767,http://127.0.0.1:8767').split(',');
+const MIN_WOLNE = 3 * 1024 ** 3;
+const MAX_ZDJEC = 24, MAX_ZDJECIE = 12e6, MAX_JSON = 256 * 1024;
+const CO_ILE = 20 * 3600e3; // tak często sprawdzamy, czy ogłoszenie dalej wisi i ile kosztuje
+const P_ZDJ = path.join(DANE, 'zdjecia');
+for (const d of [DANE, P_ZDJ]) fs.mkdirSync(d, { recursive: true });
+
+export const db = new DatabaseSync(path.join(DANE, 'gniazdo.db'));
+db.exec(`
+  PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 4000;
+  CREATE TABLE IF NOT EXISTS ustawienia (klucz TEXT PRIMARY KEY, wartosc TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS urzadzenia (id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, nazwa TEXT NOT NULL, utworzone INTEGER NOT NULL, ostatnio INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ogloszenia (
+    id TEXT PRIMARY KEY, klucz TEXT UNIQUE, url TEXT, stan TEXT NOT NULL, blad TEXT, dane TEXT, reczne TEXT, historia TEXT, notatka TEXT NOT NULL DEFAULT '',
+    ulubione INTEGER NOT NULL DEFAULT 0, odpada INTEGER NOT NULL DEFAULT 0, znikla INTEGER, wlasna INTEGER NOT NULL DEFAULT 0, utworzone INTEGER NOT NULL, sprawdzone INTEGER);
+  CREATE TABLE IF NOT EXISTS zdjecia (ogl TEXT NOT NULL, nr INTEGER NOT NULL, mime TEXT NOT NULL, zrodlo TEXT, PRIMARY KEY (ogl, nr));
+`);
+
+const teraz = () => Date.now();
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const losowe = (n = 12) => crypto.randomBytes(n).toString('base64url');
+const ust = (k) => db.prepare('SELECT wartosc FROM ustawienia WHERE klucz = ?').get(k)?.wartosc ?? null;
+const ustaw = (k, v) => db.prepare('INSERT INTO ustawienia (klucz, wartosc) VALUES (?, ?) ON CONFLICT(klucz) DO UPDATE SET wartosc = excluded.wartosc').run(k, v);
+const spij = (ms) => new Promise((o) => setTimeout(o, ms));
+const wez = (id) => db.prepare('SELECT * FROM ogloszenia WHERE id = ?').get(id);
+const J = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+
+// ---------- hasło i urządzenia (tak samo jak w Wirze i Łączniku) ----------
+export function hashHasla(haslo) { const sol = crypto.randomBytes(16); return `scrypt$${sol.toString('base64')}$${crypto.scryptSync(String(haslo), sol, 64, { N: 16384, r: 8, p: 1 }).toString('base64')}`; }
+function sprawdzHaslo(haslo, zapis) {
+  const [alg, s, h] = String(zapis || '').split('$'); if (alg !== 'scrypt' || !s || !h) return false; const oczek = Buffer.from(h, 'base64');
+  return crypto.timingSafeEqual(oczek, crypto.scryptSync(String(haslo ?? ''), Buffer.from(s, 'base64'), oczek.length, { N: 16384, r: 8, p: 1 }));
+}
+if (!ust('sekret')) ustaw('sekret', losowe(32));
+const SEKRET = ust('sekret');
+const podpis = (id, dev) => crypto.createHmac('sha256', SEKRET).update(`${id}|${dev}`).digest('base64url').slice(0, 32);
+const ipKlienta = (req) => { const x = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean); return x.length ? x.at(-1) : req.socket.remoteAddress || '?'; };
+const proby = new Map(); const OKNO = 15 * 60e3, MAX_PROB = 8;
+function zablokowany(ip) { const p = proby.get(ip); if (!p) return 0; if (teraz() - p.t > OKNO) { proby.delete(ip); return 0; } return p.n >= MAX_PROB ? Math.ceil((OKNO - (teraz() - p.t)) / 60e3) : 0; }
+function nieudana(ip) { const p = proby.get(ip); if (!p || teraz() - p.t > OKNO) proby.set(ip, { n: 1, t: teraz() }); else p.n++; }
+function urzadzenie(t) { if (!t) return null; const d = db.prepare('SELECT * FROM urzadzenia WHERE token = ?').get(sha(t)); if (d && teraz() - d.ostatnio > 60e3) db.prepare('UPDATE urzadzenia SET ostatnio = ? WHERE id = ?').run(teraz(), d.id); return d || null; }
+
+// ---------- zdjęcia ----------
+const wolne = () => { try { const s = fs.statfsSync(DANE); return s.bavail * s.bsize; } catch { return Infinity; } };
+export function rodzajObrazu(b) {
+  if (b.length < 100) return null; if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg'; if (b.readUInt32BE(0) === 0x89504e47) return 'image/png';
+  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp'; if (b.toString('latin1', 4, 12) === 'ftypavif') return 'image/avif'; return null;
+}
+const plikZdj = (ogl, nr) => path.join(P_ZDJ, ogl, String(nr));
+const zdjecia = (ogl) => db.prepare('SELECT nr, zrodlo FROM zdjecia WHERE ogl = ? ORDER BY nr').all(ogl);
+function zapiszZdjecie(ogl, buf, zrodlo, nr) {
+  const mime = rodzajObrazu(buf); if (!mime || wolne() < MIN_WOLNE || !wez(ogl)) return false;
+  nr ??= (db.prepare('SELECT MAX(nr) m FROM zdjecia WHERE ogl = ?').get(ogl).m ?? -1) + 1;
+  fs.mkdirSync(path.join(P_ZDJ, ogl), { recursive: true }); fs.writeFileSync(plikZdj(ogl, nr), buf);
+  db.prepare('INSERT OR REPLACE INTO zdjecia (ogl, nr, mime, zrodlo) VALUES (?, ?, ?, ?)').run(ogl, nr, mime, zrodlo || null); return true;
+}
+const wToku = new Map(); // id → ile zdjęć jeszcze się pobiera
+async function pobierzZdjecia(ogl, adresy) {
+  const mam = new Set(zdjecia(ogl).map((z) => z.zrodlo)); if (mam.size) return; // zdjęcia zapisujemy raz, przy pierwszym odczycie
+  const lista = adresy.slice(0, MAX_ZDJEC).map((u, nr) => ({ u, nr })); wToku.set(ogl, lista.length);
+  const rob = async () => { for (let x; (x = lista.shift());) { for (let p = 0; p < 2; p++) { try { const r = await pobierz(x.u, { typ: 'image/jpeg,image/webp,image/png,*/*;q=0.5', maks: MAX_ZDJECIE, dane: true }); if (r.status === 200 && zapiszZdjecie(ogl, r.buf, x.u, x.nr)) break; } catch { /* spróbuj raz jeszcze */ } if (!wez(ogl)) return; await spij(600); } wToku.set(ogl, Math.max(0, (wToku.get(ogl) || 1) - 1)); } };
+  await Promise.all([rob(), rob(), rob()]); wToku.delete(ogl);
+}
+
+// ---------- położenie z adresu (gdy portal nie podał współrzędnych) ----------
+let ostGeo = 0;
+async function polozenie(d) {
+  if (d.lat || (d.miasto && !/krak/i.test(d.miasto)) || process.env.GNIAZDO_BEZ_GEO === '1') return d;
+  const proby = [d.ulica && `${d.ulica.replace(/^(ul|al|pl)\. /, '').replace(/^os\. /, 'osiedle ')}, Kraków`, d.dzielnica && `${d.dzielnica}, Kraków`].filter(Boolean);
+  for (const q of proby) {
+    await spij(Math.max(0, ostGeo + 1100 - teraz())); ostGeo = teraz();
+    try {
+      const r = await pobierz(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=pl&bounded=1&viewbox=19.75,50.15,20.25,49.95&q=${encodeURIComponent(q)}`, { typ: 'application/json', czas: 10000, ua: `Gniazdo/${WERSJA} (github.com/lewym90/gniazdo; uzytek domowy)` });
+      const w = JSON.parse(r.html)[0]; if (w) { const lat = Number(w.lat), lon = Number(w.lon); return { ...d, lat, lon, przyblizona: true, rynek: odRynku(lat, lon), geo: true }; }
+    } catch { /* bez mapy też działa */ }
+  }
+  return d;
+}
+
+// ---------- czytanie ----------
+const kolejka = []; let pracuje = 0;
+function zaplanuj(id, odswiez = false) { if (!kolejka.some((x) => x.id === id)) kolejka.push({ id, odswiez }); ruszaj(); }
+function ruszaj() { while (pracuje < 2 && kolejka.length) { const z = kolejka.shift(); pracuje++; przeczytaj(z).catch((e) => console.error('czytanie', e)).finally(() => { pracuje--; ruszaj(); }); } }
+async function przeczytaj({ id, odswiez }) {
+  const o = wez(id); if (!o?.url) return; const stare = J(o.dane);
+  try {
+    let d = await czytaj(o.url); const { zdjecia: zd, aktywne, adres, ...dane } = d;
+    d = await polozenie(dane); if (!wez(id)) return;
+    // skrócony link (np. z aplikacji telefonu) po rozwinięciu może być ogłoszeniem, które już mamy
+    const k = kluczZ(adres); if (k !== o.klucz && adres !== o.url) { const inne = db.prepare('SELECT id FROM ogloszenia WHERE klucz = ? AND id != ?').get(k, id); if (inne && !stare) { usun(id); return; } if (!inne) db.prepare('UPDATE ogloszenia SET klucz = ?, url = ? WHERE id = ?').run(k, adres, id); }
+    let his = J(o.historia, []); const byla = stare?.koszty?.razem, jest = d.koszty.razem;
+    if (stare && byla && jest && Math.abs(byla - jest) >= 1) his = [...his, { t: teraz(), z: byla, na: jest }].slice(-20);
+    db.prepare("UPDATE ogloszenia SET stan = 'gotowe', blad = NULL, dane = ?, historia = ?, sprawdzone = ?, znikla = ? WHERE id = ?").run(JSON.stringify(d), JSON.stringify(his), teraz(), aktywne ? null : o.znikla || teraz(), id);
+    if (zd?.length) await pobierzZdjecia(id, zd);
+  } catch (e) {
+    const zn = e instanceof BladCzytania; if (!zn) console.error('czytanie', o.url, e);
+    if (stare) { if (zn && e.rodzaj === 'zniknelo') db.prepare('UPDATE ogloszenia SET znikla = COALESCE(znikla, ?), sprawdzone = ? WHERE id = ?').run(teraz(), teraz(), id); else db.prepare('UPDATE ogloszenia SET sprawdzone = ? WHERE id = ?').run(teraz(), id); return; }
+    if (zn) console.log(`[nie odczytano] ${e.rodzaj} ${o.url}`);
+    db.prepare('UPDATE ogloszenia SET stan = ?, blad = ?, sprawdzone = ? WHERE id = ?').run(zn && e.rodzaj === 'zniknelo' ? 'blad' : 'tresc', zn ? e.message : 'Nie udało się odczytać tej strony.', teraz(), id);
+  }
+}
+async function zapiszTresc(o, tekst) {
+  const portal = o.url ? portalZ(o.url) : { id: 'wlasne', nazwa: 'Wklejone' };
+  const d = await polozenie(zTresci(tekst, portal, '')); d.tytul = null;
+  db.prepare("UPDATE ogloszenia SET stan = 'gotowe', blad = NULL, dane = ?, wlasna = 1, sprawdzone = ? WHERE id = ?").run(JSON.stringify(d), teraz(), o.id);
+}
+function usun(id) { db.prepare('DELETE FROM ogloszenia WHERE id = ?').run(id); db.prepare('DELETE FROM zdjecia WHERE ogl = ?').run(id); fs.rmSync(path.join(P_ZDJ, id), { recursive: true, force: true }); }
+
+// po restarcie dokończ to, co było w trakcie
+for (const o of db.prepare("SELECT id FROM ogloszenia WHERE stan = 'czyta'").all()) zaplanuj(o.id);
+// raz na dobę każde ogłoszenie: czy dalej wisi i czy nie zmieniła się cena (po jednym, bez pośpiechu)
+if (process.env.GNIAZDO_BEZ_STARTU !== '1') setInterval(() => {
+  const o = db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND url IS NOT NULL AND wlasna = 0 AND odpada = 0 AND znikla IS NULL AND sprawdzone < ? ORDER BY sprawdzone LIMIT 1").get(teraz() - CO_ILE);
+  if (o) zaplanuj(o.id, true);
+}, 45e3).unref();
+
+// ---------- poprawki ręczne ----------
+const POLA = { ulica: 't', dzielnica: 't', metraz: 'n', pokoje: 'n', pietro: 'n', telefon: 't', najem: 'n', adm: 'n', media: 'n', kaucja: 'n', prowizja: 'n' };
+const MEDIA = ['media', 'prad', 'internet', 'gaz', 'ogrzewanie', 'woda', 'smieci'];
+export function zReczne(d, r) {
+  if (!r || !Object.keys(r).length) return d; const w = structuredClone(d); const k = w.koszty;
+  for (const p of ['ulica', 'dzielnica', 'metraz', 'pokoje', 'pietro', 'telefon']) if (p in r) w[p] = r[p];
+  const wstaw = (kl, nazwa, v, usunTez = [kl]) => { const i = k.skladniki.findIndex((s) => usunTez.includes(s.k)); k.skladniki = k.skladniki.filter((s) => !usunTez.includes(s.k)); if (v) k.skladniki.splice(i < 0 ? (kl === 'najem' ? 0 : k.skladniki.length) : i, 0, { k: kl, nazwa, kwota: v, okolo: false, opcja: false, z: 'reka' }); };
+  if ('najem' in r) wstaw('najem', 'Najem', r.najem); if ('adm' in r) wstaw('adm', 'Czynsz administracyjny', r.adm, ['adm', 'admMedia']); if ('media' in r) { wstaw('media', 'Media', r.media, MEDIA); if (r.media) k.dolicz = []; }
+  if ('kaucja' in r) k.kaucja = r.kaucja == null ? null : { kwota: r.kaucja, z: 'reka' }; if ('prowizja' in r) k.prowizja = r.prowizja == null ? null : { kwota: r.prowizja, z: 'reka' };
+  const l = k.skladniki.filter((s) => !s.opcja); if (l.some((s) => s.k === 'najem')) k.razem = Math.round(l.reduce((s, x) => s + x.kwota, 0) * 100) / 100; k.okolo = l.some((s) => s.okolo); if (['najem', 'adm', 'media'].some((x) => x in r)) k.podaneRazem = null;
+  k.start = k.razem && k.kaucja?.kwota != null ? Math.round((k.razem + k.kaucja.kwota + (k.prowizja?.kwota || 0)) * 100) / 100 : null; return w;
+}
+
+// ---------- to samo mieszkanie na różnych portalach ----------
+const km = (a, b) => Math.hypot((a.lat - b.lat) * 111.2, (a.lon - b.lon) * 71.4);
+export function toSamo(a, b) {
+  const na = a.koszty.skladniki.find((s) => s.k === 'najem')?.kwota, nb = b.koszty.skladniki.find((s) => s.k === 'najem')?.kwota;
+  if (!na || na !== nb || !a.metraz || !b.metraz || Math.abs(a.metraz - b.metraz) >= 1 || (a.pokoje && b.pokoje && a.pokoje !== b.pokoje) || (a.pietro != null && b.pietro != null && a.pietro !== b.pietro)) return false;
+  const ul = (x) => (x.ulica || '').replace(/^(ul|al|os|pl)\. /, '').replace(/ \d+\w?$/, '').toLowerCase().split(' ').pop(); if (ul(a) && ul(a) === ul(b)) return true;
+  if (a.lat && b.lat) return km(a, b) < 1.5; return !!a.dzielnica && a.dzielnica === b.dzielnica;
+}
+function lista(dev) {
+  const w = db.prepare('SELECT * FROM ogloszenia ORDER BY utworzone DESC, rowid DESC').all().map((o) => {
+    const d0 = J(o.dane), r = J(o.reczne, {}); const d = d0 ? zReczne(d0, r) : null; const k = podpis(o.id, dev.id);
+    return { id: o.id, url: o.url, portal: o.url ? portalZ(o.url) : { id: 'wlasne', nazwa: 'Wklejone' }, stan: o.stan, blad: o.blad, d, reczne: Object.keys(r), historia: J(o.historia, []), notatka: o.notatka, ulubione: !!o.ulubione, odpada: !!o.odpada, znikla: o.znikla, utworzone: o.utworzone, sprawdzone: o.sprawdzone,
+      zdjecia: zdjecia(o.id).map((z) => `/zdjecie/${o.id}/${z.nr}?u=${dev.id}&k=${k}`), zdjeciaWToku: wToku.get(o.id) || 0 };
+  });
+  const g = w.filter((o) => o.d); for (const a of g) { a.toSamo = g.filter((b) => b !== a && toSamo(a.d, b.d)).map((b) => ({ id: b.id, portal: b.portal.nazwa, razem: b.d.koszty.razem })); }
+  return w;
+}
+
+// ---------- HTTP ----------
+function cors(req) { const o = req.headers.origin; const h = { 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Max-Age': '86400', Vary: 'Origin' }; if (o && ORIGINS.includes(o)) h['Access-Control-Allow-Origin'] = o; return h; }
+function cialo(req, maks) { return new Promise((ok, zle) => { const k = []; let n = 0; req.on('data', (c) => { n += c.length; if (n > maks) { zle(Object.assign(new Error('Za duże.'), { kod: 413 })); req.destroy(); } else k.push(c); }); req.on('end', () => ok(Buffer.concat(k))); req.on('error', zle); }); }
+async function json(req) { const b = await cialo(req, MAX_JSON); try { const j = b.length ? JSON.parse(b.toString('utf8')) : {}; return j && typeof j === 'object' ? j : {}; } catch { throw Object.assign(new Error('Zły zapis danych.'), { kod: 400 }); } }
+
+async function obsluz(req, res) {
+  const nag = cors(req); const send = (kod, obj) => { res.writeHead(kod, { ...nag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204, nag); return res.end(); }
+  const u = new URL(req.url, 'http://x'); const p = u.pathname.replace(/\/+$/, '') || '/'; const POST = req.method === 'POST'; const ip = ipKlienta(req);
+  if (p === '/zdrowie' || p === '/') return send(200, { ok: true, wersja: WERSJA, haslo: !!ust('haslo') });
+  if (p === '/polacz' && POST) {
+    const blok = zablokowany(ip); if (blok) return send(429, { blad: `Za dużo błędnych prób. Spróbuj za ${blok} min.` });
+    const b = await json(req); const zapis = ust('haslo'); if (!zapis) return send(503, { blad: 'Hasło nie jest jeszcze ustawione na serwerze (polecenie: gniazdo haslo).' });
+    if (!sprawdzHaslo(b.haslo, zapis)) { nieudana(ip); return send(401, { blad: 'Nieprawidłowe hasło.' }); }
+    proby.delete(ip); const token = losowe(32); const nazwa = String(b.nazwa || 'Urządzenie').replace(/[\u0000-\u001f]/g, '').slice(0, 40) || 'Urządzenie';
+    db.prepare('INSERT INTO urzadzenia (token, nazwa, utworzone, ostatnio) VALUES (?, ?, ?, ?)').run(sha(token), nazwa, teraz(), teraz()); return send(200, { token });
+  }
+  const mZ = /^\/zdjecie\/([\w-]{6,40})\/(\d{1,3})$/.exec(p);
+  if (mZ && ['GET', 'HEAD'].includes(req.method)) {
+    const dev = Number(u.searchParams.get('u')), k = Buffer.from(u.searchParams.get('k') || ''), o = Buffer.from(podpis(mZ[1], dev));
+    if (!dev || k.length !== o.length || !crypto.timingSafeEqual(k, o) || !db.prepare('SELECT 1 FROM urzadzenia WHERE id = ?').get(dev)) return send(403, { blad: 'Brak dostępu.' });
+    const z = db.prepare('SELECT * FROM zdjecia WHERE ogl = ? AND nr = ?').get(mZ[1], Number(mZ[2])); let st; try { st = z && fs.statSync(plikZdj(z.ogl, z.nr)); } catch { /* */ } if (!st) return send(404, { blad: 'Nie ma tego zdjęcia.' });
+    res.writeHead(200, { ...nag, 'Content-Type': z.mime, 'Content-Length': st.size, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
+    return req.method === 'HEAD' ? res.end() : fs.createReadStream(plikZdj(z.ogl, z.nr)).on('error', () => res.destroy()).pipe(res);
+  }
+  const auth = String(req.headers.authorization || ''); const dev = urzadzenie(auth.startsWith('Bearer ') ? auth.slice(7) : null); if (!dev) return send(401, { blad: 'Połącz urządzenie hasłem.' });
+  if (p === '/ja') return send(200, { nazwa: dev.nazwa, wersja: WERSJA });
+  if (p === '/wyloguj' && POST) { db.prepare('DELETE FROM urzadzenia WHERE id = ?').run(dev.id); return send(200, { ok: true }); }
+  if (p === '/ogloszenia' && req.method === 'GET') return send(200, { ogloszenia: lista(dev) });
+  if (p === '/ogloszenia' && POST) {
+    const tekst = String((await json(req)).tekst || '').slice(0, 60000); const linki = linkiZ(tekst).slice(0, 60); const nowe = [], byly = [];
+    const nowyWpis = (url, klucz) => { const id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone) VALUES (?, ?, ?, 'czyta', ?)").run(id, klucz, url, teraz()); return id; };
+    const reszta = linki.reduce((t, l) => t.replaceAll(l, ' '), tekst).replace(/https?:\/\/\S+/g, ' ').trim();
+    const samaTresc = !linki.length || (linki.length === 1 && portalZ(linki[0]).id === 'facebook' && reszta.length > 80);
+    if (samaTresc) {
+      if (reszta.length < 40) return send(400, { blad: 'Nie widzę tu linku do ogłoszenia.' });
+      const url = linki[0] || null, kl = url ? kluczZ(url) : 'tekst:' + sha(reszta).slice(0, 24); const jest = db.prepare('SELECT * FROM ogloszenia WHERE klucz = ?').get(kl);
+      if (jest && jest.stan === 'gotowe') return send(200, { nowe, byly: [jest.id] }); const id = jest?.id || nowyWpis(url, kl); await zapiszTresc(wez(id), reszta); return send(200, { nowe: [id], byly });
+    }
+    for (const url of linki) { const k = kluczZ(url); const jest = db.prepare('SELECT id, odpada FROM ogloszenia WHERE klucz = ? OR url = ?').get(k, url); if (jest) { byly.push(jest.id); continue; } const id = nowyWpis(url, k); nowe.push(id); zaplanuj(id); }
+    return send(200, { nowe, byly });
+  }
+  const m = /^\/ogloszenia\/([\w-]{6,40})(?:\/(tresc|zdjecie|odswiez))?$/.exec(p);
+  if (m) {
+    const o = wez(m[1]); if (!o) return send(404, { blad: 'Tego ogłoszenia już tu nie ma.' });
+    if (!m[2] && req.method === 'DELETE') { usun(o.id); return send(200, { ok: true }); }
+    if (!m[2] && POST) {
+      const b = await json(req);
+      if ('ulubione' in b) db.prepare('UPDATE ogloszenia SET ulubione = ? WHERE id = ?').run(b.ulubione ? 1 : 0, o.id);
+      if ('odpada' in b) db.prepare('UPDATE ogloszenia SET odpada = ? WHERE id = ?').run(b.odpada ? 1 : 0, o.id);
+      if (typeof b.notatka === 'string') db.prepare('UPDATE ogloszenia SET notatka = ? WHERE id = ?').run(b.notatka.slice(0, 4000), o.id);
+      if (b.reczne && typeof b.reczne === 'object') {
+        const r = J(o.reczne, {}); for (const k in b.reczne) { if (!Object.hasOwn(POLA, k)) continue; const v = b.reczne[k]; if (v === null || v === '') r[k] = null; else if (POLA[k] === 'n') { const n = Number(String(v).replace(/\s/g, '').replace(',', '.')); if (!Number.isFinite(n) || n < -1 || n > 1e6) return send(400, { blad: 'Sprawdź wpisane liczby.' }); r[k] = n; } else r[k] = String(v).trim().slice(0, 120); }
+        db.prepare('UPDATE ogloszenia SET reczne = ? WHERE id = ?').run(JSON.stringify(r), o.id);
+        const d = J(o.dane); if (d && ('ulica' in b.reczne) && (!d.lat || d.geo) && r.ulica) { const n = await polozenie({ ...d, lat: null, lon: null, ulica: r.ulica }); if (n.lat) db.prepare('UPDATE ogloszenia SET dane = ? WHERE id = ?').run(JSON.stringify({ ...d, lat: n.lat, lon: n.lon, rynek: n.rynek, przyblizona: true, geo: true }), o.id); }
+      }
+      return send(200, { ok: true });
+    }
+    if (m[2] === 'tresc' && POST) { const t = String((await json(req)).tekst || '').trim(); if (t.length < 20) return send(400, { blad: 'Wklej całą treść ogłoszenia.' }); await zapiszTresc(o, t.slice(0, 20000)); return send(200, { ok: true }); }
+    if (m[2] === 'zdjecie' && POST) { if (zdjecia(o.id).length >= 40) return send(400, { blad: 'To ogłoszenie ma już komplet zdjęć.' }); const b = await cialo(req, MAX_ZDJECIE); return zapiszZdjecie(o.id, b, 'wlasne') ? send(200, { ok: true }) : send(400, { blad: 'Tego zdjęcia nie da się dodać.' }); }
+    if (m[2] === 'odswiez' && POST) { if (!o.url) return send(400, { blad: 'To ogłoszenie nie ma linku.' }); if (!o.dane) db.prepare("UPDATE ogloszenia SET stan = 'czyta', blad = NULL WHERE id = ?").run(o.id); zaplanuj(o.id, true); return send(200, { ok: true }); }
+  }
+  return send(404, { blad: 'Nie ma takiego adresu.' });
+}
+export const serwer = http.createServer((req, res) => { obsluz(req, res).catch((e) => { if (res.headersSent) return res.destroy(); res.writeHead(e.kod || 500, { ...cors(req), 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ blad: e.kod ? e.message : 'Błąd serwera.' })); if (!e.kod) console.error(e); }); });
+if (process.env.GNIAZDO_BEZ_STARTU !== '1') serwer.listen(PORT, '127.0.0.1', () => console.log(`Gniazdo ${WERSJA} na 127.0.0.1:${PORT}`));

@@ -1,0 +1,1 @@
+{ "name": "gniazdo-serwer", "private": true, "type": "module", "description": "Gniazdo – ogłoszenia mieszkań w jednym miejscu, bez bibliotek", "engines": { "node": ">=24" } }

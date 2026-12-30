@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gniazdo</title>
+<meta name="description" content="Wszystkie ogłoszenia mieszkań w jednym miejscu.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#eaf1f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1627" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gniazdo">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="ikony/ikona-180.png">
+<link rel="icon" type="image/png" href="ikony/ikona-32.png">
+<link rel="preload" href="fonty/latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css?v=1.0.0">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+  <symbol id="i-serce" viewBox="0 0 24 24"><path d="M12 20.3S3.5 15.4 3.5 9.3A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 8.5 2.700c0 6.1-8.5 11-8.5 11Z"/></symbol>
+  <symbol id="i-mapa" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
+  <symbol id="i-lista" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6.5" rx="1.8"/><rect x="4" y="14" width="16" height="5.5" rx="1.8"/></symbol>
+  <symbol id="i-ust" viewBox="0 0 24 24"><path d="M4 7.500h9M18 7.500h2M4 16.500h2M11 16.500h9"/><circle cx="15.5" cy="7.5" r="2.3"/><circle cx="8.5" cy="16.5" r="2.3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
+  <symbol id="i-tel" viewBox="0 0 24 24"><path d="M6 4h3l1.6 4.2-2 1.500a11 11 0 0 0 5.7 5.700l1.5-2L20 15v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4 6.2 2 2 0 0 1 6 4Z"/></symbol>
+  <symbol id="i-foto" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4 3.5 2.500L16 12l4.5 4"/></symbol>
+  <symbol id="i-dalej" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-wstecz" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+</defs></svg>
+
+<main id="logowanie" class="logowanie" hidden>
+  <form id="form-logowanie">
+    <img src="ikony/ikona-192.png" width="88" height="88" alt="">
+    <h1>Gniazdo</h1>
+    <p>Wszystkie mieszkania z ogłoszeń w jednym miejscu, na obu telefonach.</p>
+    <input id="pole-haslo" type="password" placeholder="Hasło" autocomplete="current-password" aria-label="Hasło" required>
+    <button class="glowny" id="btn-polacz">Połącz</button>
+    <p class="blad" id="blad-logowania" role="alert"></p>
+  </form>
+</main>
+
+<div id="aplikacja" hidden>
+  <header class="gora">
+    <h1>Gniazdo</h1>
+    <form id="wklej-gora" class="wklej-gora"><svg><use href="#i-link"/></svg><input id="pole-gora" type="text" inputmode="url" placeholder="Wklej link do ogłoszenia (może być kilka naraz)" aria-label="Link do ogłoszenia" autocomplete="off"><button class="glowny">Dodaj</button></form>
+    <button class="okragly" id="btn-widok" aria-label="Pokaż mapę"><svg><use href="#i-mapa"/></svg></button>
+    <button class="okragly" id="btn-ust" aria-label="Ustawienia"><svg><use href="#i-ust"/></svg></button>
+  </header>
+  <nav class="filtry" id="filtry">
+    <div class="zakladki" role="tablist">
+      <button role="tab" data-z="wszystkie">Wszystkie <b></b></button>
+      <button role="tab" data-z="ulubione">Ulubione <b></b></button>
+      <button role="tab" data-z="odpadly">Odpadły <b></b></button>
+    </div>
+    <label class="kolejnosc"><span class="ukryj">Kolejność</span><select id="kolejnosc"><option value="nowe">Najnowsze</option><option value="tanie">Najtańsze</option><option value="duze">Największe</option><option value="blisko">Najbliżej Rynku</option></select><svg aria-hidden="true"><use href="#i-dalej"/></svg></label>
+  </nav>
+  <section id="lista" class="lista" aria-live="polite"></section>
+  <section id="pusto" class="pusto" hidden></section>
+  <section id="mapa-widok" class="mapa-widok" hidden><div id="mapa"></div><div id="mapa-karta"></div></section>
+  <div class="dok" id="dok"><button class="glowny" id="btn-wklej"><svg><use href="#i-link"/></svg>Wklej link</button></div>
+</div>
+
+<dialog id="szczegoly" class="szczegoly" aria-label="Szczegóły mieszkania"></dialog>
+<dialog id="arkusz" class="arkusz"></dialog>
+<dialog id="galeria" class="galeria" aria-label="Zdjęcia"></dialog>
+<input type="file" id="plik" accept="image/*" multiple hidden>
+<div id="toast" class="toast" role="status" popover="manual"></div>
+<script src="js/app.js?v=1.0.0" type="module"></script>
+</body>
+</html>
