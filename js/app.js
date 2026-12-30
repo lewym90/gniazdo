@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.4.0';
+const WERSJA = '1.4.1';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -53,29 +53,49 @@ async function api(s, { method = 'GET', body, raw } = {}) {
   const j = await r.json().catch(() => ({})); if (r.status === 401 && s !== '/polacz') { wyloguj(); throw new Error('Wpisz hasło jeszcze raz.'); } if (!r.ok) throw new Error(j.blad || `Serwer zgłosił błąd (${r.status}).`); return j;
 }
 let odliczanie, trwa = null, jeszczeRaz = false, zmiany = 0, znak = null, ruszana = false, ostZapis = 0;
+// W trakcie oglądania lista stoi w miejscu. Nowe oferty czekają na „Odśwież”, a od razu widać tylko to, co sam przed chwilą zmieniłeś.
+// Całość wchodzi przy włączeniu aplikacji, przełączeniu działu, po przycisku i po dłuższej nieobecności.
+let calosc = true, swieze = null, ukryta = 0; const ruszone = new Set(), DLUGO = 15 * 60e3;
+function scal() {
+  if (!swieze) return false; const nowe = new Map(swieze.map((o) => [o.id, o])); let zm = false;
+  const l = []; for (const o of dane) { const n = nowe.get(o.id), moje = ruszone.has(o.id) || o.stan === 'czyta' || o.zdjeciaWToku; nowe.delete(o.id); if (!n) { if (moje) zm = true; else l.push(o); } else if ((moje || o.id === otwarte) && JSON.stringify(n) !== JSON.stringify(o)) { l.push(n); zm = true; } else l.push(o); }
+  const dod = [...nowe.values()].filter((o) => ruszone.has(o.id)); if (dod.length) zm = true; if (zm) dane = [...dod, ...l]; return zm;
+}
+const ileNowych = () => { if (!swieze) return 0; const s = new Set(dane.map((o) => o.id)); return swieze.filter((o) => !s.has(o.id) && wZakladce[zakladka](o) && wFiltrze(o)).length; };
+function rysujOdswiez() { const n = ileNowych(), b = $('#odswiez'); b.classList.toggle('sa', !!n); $('span', b).textContent = b.disabled ? 'Odświeżam…' : n ? `Odśwież, ${n} ${odm(n, 'nowe', 'nowe', 'nowych')}` : 'Odśwież'; }
+async function odswiezWszystko(cicho) {
+  const b = $('#odswiez'); if (b.disabled) return; const byly = new Set(dane.map((o) => o.id)); calosc = true; znak = null; b.disabled = true; rysujOdswiez();
+  wczytajSzukam(); await wczytaj(); for (let i = 0; i < 3 && calosc && cicho; i++) { await new Promise((r) => setTimeout(r, 2000)); await wczytaj(); } // po odblokowaniu telefonu sieć wraca z opóźnieniem
+  const nieudane = calosc; calosc = false; b.disabled = false; rysujOdswiez(); if (cicho) return; if (nieudane) return toast('Nie udało się odświeżyć. Sprawdź internet i spróbuj jeszcze raz.');
+  const n = widoczne().filter((o) => !byly.has(o.id)).length; toast(n ? `${n} ${odm(n, 'nowe ogłoszenie', 'nowe ogłoszenia', 'nowych ogłoszeń')}.` : 'Nie ma nic nowego.');
+}
 async function pobierzDane() {
   const z = zmiany, dz = dzial;
   try {
     const j = await api(`/ogloszenia?dzial=${dz}` + (wczytane && znak ? '&znam=' + znak : '')); if (!token) return;
     if (dz !== dzial) { jeszczeRaz = true; return; } // w międzyczasie przełączony dział
     if (z !== zmiany) { jeszczeRaz = true; await new Promise((r) => setTimeout(r, 250)); return; } // odpowiedź sprzed zmiany – pobierz świeżą
-    if (j.bezZmian) return; staryserwer = !j.dzial; znak = j.znak; dane = staryserwer && dz === 'zakup' ? [] : j.ogloszenia; if (!wczytane && !ruszana && zakladka === 'wszystkie' && !location.search && dane.some(wZakladce.znalezione)) zakladka = 'znalezione'; wczytane = true;
+    if (j.bezZmian) return; staryserwer = !j.dzial; znak = j.znak; const l = staryserwer && dz === 'zakup' ? [] : j.ogloszenia;
+    if (wczytane && !calosc && widoczne().length) { swieze = l; if (scal()) rysuj(); else rysujOdswiez(); return; }
+    dane = l; swieze = null; ruszone.clear(); if (calosc) { calosc = false; if (wczytane) { pierwsze = true; ktoraLista = ''; scrollTo(0, 0); } } if (!wczytane && !ruszana && zakladka === 'wszystkie' && !location.search && dane.some(wZakladce.znalezione)) zakladka = 'znalezione'; wczytane = true;
     if (Date.now() - ostZapis > 60000) { ostZapis = Date.now(); let zn = 0; const s = JSON.stringify(dane.filter((o) => o.znalezione ? !o.odpada && ++zn <= 40 : true)); if (s.length < 1e6) pam.set(kDane(dz), s); } rysuj();
   } catch (e) { if (!wczytane && token) { wczytane = true; rysuj(); toast(e.message); } }
 }
 function przelaczDzial(d) {
   pam.set('dzial', d); if (d === dzial) return; zapiszNotatke(); inny[dzial] = { dane, zakladka, wczytane }; const n = inny[d] || { dane: zPamieci(d), zakladka: 'znalezione', wczytane: false };
-  dzial = d; dane = n.dane; wczytane = n.wczytane; zakladka = n.zakladka; znak = null; ruszana = true; wybranyPin = null; ostZapis = 0; ktoraLista = ''; typF = pam.get('typ.' + d) || ''; const kz = d === 'zakup' ? ['kolejnosc.zakup', 'kolejnosc.zakup'] : ['kolejnosc', 'kolejnoscZ']; kolejnosc = pam.get(kz[0]) || 'nowe'; kolejnoscZ = pam.get(kz[1]) || (d === 'zakup' ? 'nowe' : 'praca');
+  calosc = true; swieze = null; dzial = d; dane = n.dane; wczytane = n.wczytane; zakladka = n.zakladka; znak = null; ruszana = true; wybranyPin = null; ostZapis = 0; ktoraLista = ''; typF = pam.get('typ.' + d) || ''; const kz = d === 'zakup' ? ['kolejnosc.zakup', 'kolejnosc.zakup'] : ['kolejnosc', 'kolejnoscZ']; kolejnosc = pam.get(kz[0]) || 'nowe'; kolejnoscZ = pam.get(kz[1]) || (d === 'zakup' ? 'nowe' : 'praca');
   pierwsze = true; scrollTo(0, 0); rysuj(); wczytaj(); wczytajSzukam();
 }
 // jedno pobieranie naraz; prośba w trakcie dokłada następne, świeże
 function wczytaj() {
   if (!token) return Promise.resolve(); if (trwa) { jeszczeRaz = true; return trwa; } clearTimeout(odliczanie);
-  return trwa = (async () => { do { jeszczeRaz = false; await pobierzDane(); } while (jeszczeRaz && token); })().finally(() => { trwa = null; if (token) odliczanie = setTimeout(() => document.hidden ? null : wczytaj(), dane.some((o) => o.stan === 'czyta' || o.zdjeciaWToku) ? 1500 : 15000); });
+  return trwa = (async () => { do { jeszczeRaz = false; await pobierzDane(); } while (jeszczeRaz && token); })().finally(() => { trwa = null; if (token) odliczanie = setTimeout(() => document.hidden ? null : wczytaj(), dane.some((o) => o.stan === 'czyta' || o.zdjeciaWToku) ? 1500 : 30000); });
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wczytaj(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { ukryta = Date.now(); return; } if (ukryta && Date.now() - ukryta > DLUGO && token && !el.app.hidden) odswiezWszystko(true); else wczytaj(); });
+$('#odswiez').onclick = () => odswiezWszystko();
 const znajdz = (id) => dane.find((o) => o.id === id);
-async function wyslij(sciezka, opt) { zmiany++; znak = null; try { return await api(sciezka, opt); } finally { zmiany++; } }
+const rusz = (id) => ruszone.add(id);
+async function wyslij(sciezka, opt) { zmiany++; znak = null; swieze = null; const id = /^\/ogloszenia\/([^/]+)/.exec(sciezka)?.[1]; if (id) rusz(id); try { const j = await api(sciezka, opt); if (sciezka === '/zrzuty') rusz(j.id); if (sciezka === '/ogloszenia') [...j.nowe, ...j.byly].forEach(rusz); return j; } finally { zmiany++; swieze = null; } }
 async function zmien(o, zm, cicho) { Object.assign(o, zm); if (!cicho) rysuj(); else if (widok === 'lista') rysujListe(); try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: zm }); } catch (e) { toast(e.message); wczytaj(); } }
 
 // ---------- lista ----------
@@ -164,7 +184,7 @@ function rysuj() {
   for (const b of document.querySelectorAll('[data-z]')) { b.setAttribute('aria-selected', b.dataset.z === zakladka); $('b', b).textContent = dane.filter((o) => wZakladce[b.dataset.z](o) && wFiltrze(o)).length || ''; }
   for (const b of document.querySelectorAll('.dzialy [data-dzial]')) b.setAttribute('aria-pressed', b.dataset.dzial === dzial); const zakup = dzial === 'zakup'; $('#typ').value = typF; $('#stan').value = stanF; $('.f-stan').hidden = !zakup; $('#kolejnosc [value=metr]').hidden = $('#kolejnosc [value=metr]').disabled = !zakup; for (const x of ['#typ', '#stan']) $(x).parentElement.classList.toggle('wl', !!$(x).value);
   el.kryt.hidden = zakladka !== 'znalezione' || widok === 'mapa' || !szukam || (zakup && !szukam.kat); if (!el.kryt.hidden) $('span', el.kryt).textContent = opisKryteriow();
-  const mapa = widok === 'mapa'; el.mapaW.hidden = !mapa; el.lista.hidden = el.pomoc.hidden = mapa; if (mapa) dalej.hidden = true; const puste = !mapa && wczytane && !widoczne().length; el.pusto.hidden = !puste; $('.f-kolej').hidden = mapa; $('#kolejnosc').value = zakladka === 'znalezione' ? kolejnoscZ : kolejnosc;
+  rysujOdswiez(); const mapa = widok === 'mapa'; $('.odswiezanie').hidden = mapa; el.mapaW.hidden = !mapa; el.lista.hidden = el.pomoc.hidden = mapa; if (mapa) dalej.hidden = true; const puste = !mapa && wczytane && !widoczne().length; el.pusto.hidden = !puste; $('.f-kolej').hidden = mapa; $('#kolejnosc').value = zakladka === 'znalezione' ? kolejnoscZ : kolejnosc;
   const kt = kategorie().filter((x) => !typF || (x[1] === 'd') === (typF === 'dom')).map((x) => szukam?.kat?.[x]).filter(Boolean), zFiltrem = puste && (typF || stanF) && dane.some(wZakladce[zakladka]);
   if (puste) el.pusto.innerHTML = staryserwer && (zakup || typF === 'dom') ? `<h2>Zaktualizuj serwer</h2><p>${zakup ? 'Oferty' : 'Domy'} pojawią się po aktualizacji. Otwórz Termius i wpisz:</p><p><code>gniazdo aktualizuj</code></p>`
     : zFiltrem ? '<p>Przy tych filtrach nic tu nie ma.</p><p><button class="drugi" data-a="bez-filtrow">Pokaż wszystkie</button></p>'
@@ -183,7 +203,7 @@ for (const w of [el.lista, el.pomoc]) w.addEventListener('click', (e) => {
 function zostaw(o) { zmien(o, { znalezione: false, zostaw: true }); toast('Jest w zakładce Moje.'); }
 function odrzuc(o) { zmien(o, { odpada: !o.odpada }); toast(o.odpada ? 'Przeniesione do zakładki Odpadły.' : 'Wróciło na listę.'); }
 function serce(o) { zmien(o, { ulubione: !o.ulubione, ...(o.znalezione && !o.ulubione ? { znalezione: false } : {}) }); }
-async function odswiez(o) { try { await api(`/ogloszenia/${o.id}/odswiez`, { method: 'POST' }); if (o.d) toast('Sprawdzam ogłoszenie jeszcze raz.'); else o.stan = 'czyta'; rysuj(); setTimeout(wczytaj, 1200); } catch (e) { toast(e.message); } }
+async function odswiez(o) { try { await wyslij(`/ogloszenia/${o.id}/odswiez`, { method: 'POST' }); if (o.d) toast('Sprawdzam ogłoszenie jeszcze raz.'); else o.stan = 'czyta'; rysuj(); setTimeout(wczytaj, 1200); } catch (e) { toast(e.message); } }
 async function usun(o, b) {
   if (b && !b.dataset.pewne) { b.dataset.pewne = 1; b.textContent = 'Na pewno usunąć?'; b.classList.add('zly'); setTimeout(() => { delete b.dataset.pewne; b.textContent = 'Usuń'; b.classList.remove('zly'); }, 4000); return; }
   zamknijSzczegoly(); dane = dane.filter((x) => x !== o); rysuj(); try { await wyslij('/ogloszenia/' + o.id, { method: 'DELETE' }); toast('Usunięte.'); } catch (e) { toast(e.message); wczytaj(); }
@@ -238,7 +258,7 @@ function rysujSzczegoly() {
   const p = ['.przewin', '.lewa', '.prawa', '.tasma'].map((s) => [s, $(s, el.szcz)?.scrollTop || 0, $(s, el.szcz)?.scrollLeft || 0]); const caly = $('.opis', el.szcz) && !$('.opis.krotki', el.szcz) && el.szcz._id === o.id;
   el.szcz.innerHTML = h; if (el.szcz._id === o.id) { for (const [s, t, l] of p) { const x = $(s, el.szcz); if (x) { x.scrollTop = t; x.scrollLeft = l; } } if (caly) { $('.opis', el.szcz)?.classList.remove('krotki'); $('[data-a=opis]', el.szcz)?.remove(); } } el.szcz._h = h; el.szcz._id = o.id; if (el.szcz.open) okno($('.tasma', el.szcz));
 }
-function otworz(id) { if (znajdz(id)?.skrot && !pelne.has(id)) doczytaj(id); const juz = !!otwarte; otwarte = id; el.szcz._h = null; if (!juz) el.szcz._id = null; rysujSzczegoly(); if (!el.szcz.open) { el.szcz.showModal(); okno($('.tasma', el.szcz)); $(matchMedia('(min-width:900px)').matches ? '.prawa' : '.przewin', el.szcz)?.focus({ preventScroll: true }); history.pushState({ szcz: 1 }, ''); } }
+function otworz(id) { if (swieze) { const p = otwarte; otwarte = id; if (scal()) { rysujListe(); } otwarte = p; } if (znajdz(id)?.skrot && !pelne.has(id)) doczytaj(id); const juz = !!otwarte; otwarte = id; el.szcz._h = null; if (!juz) el.szcz._id = null; rysujSzczegoly(); if (!el.szcz.open) { el.szcz.showModal(); okno($('.tasma', el.szcz)); $(matchMedia('(min-width:900px)').matches ? '.prawa' : '.przewin', el.szcz)?.focus({ preventScroll: true }); history.pushState({ szcz: 1 }, ''); } }
 function zamknijSzczegoly(zHistorii) { if (!otwarte) return; zapiszNotatke(); otwarte = null; el.szcz.close(); el.szcz.innerHTML = ''; el.szcz._h = null; if (!zHistorii && history.state?.szcz) { cofam++; history.back(); } }
 let cofam = 0;
 function wpis() { history.pushState({ okno: 1 }, ''); }
@@ -390,7 +410,7 @@ setInterval(() => { if (token && !document.hidden && zakladka === 'znalezione') 
 // ---------- logowanie i start ----------
 function nazwaUrz() { return /iPhone/.test(UA) ? 'iPhone' : IOS ? 'iPad' : /Android/.test(UA) ? (/Mobile/.test(UA) ? 'telefon z Androidem' : 'tablet z Androidem') : /Windows/.test(UA) ? 'komputer z Windows' : /Mac/.test(UA) ? 'Mac' : 'urządzenie'; }
 $('#form-logowanie').onsubmit = async (e) => { e.preventDefault(); const b = $('#btn-polacz'), p = $('#pole-haslo'), z = $('#blad-logowania'); b.disabled = true; z.textContent = ''; try { token = (await api('/polacz', { method: 'POST', body: { haslo: p.value, nazwa: nazwaUrz() } })).token; pam.set('token', token); p.value = ''; start(); } catch (x) { z.textContent = x.message; } finally { b.disabled = false; } };
-function wyloguj() { token = null; dane = []; wczytane = false; for (const k in inny) delete inny[k]; pam.del('token'); pam.del('dane'); pam.del('dane.zakup'); el.ark.close(); zamknijSzczegoly(); el.lista.innerHTML = ''; start(); }
+function wyloguj() { token = null; dane = []; swieze = null; calosc = true; wczytane = false; for (const k in inny) delete inny[k]; pam.del('token'); pam.del('dane'); pam.del('dane.zakup'); el.ark.close(); zamknijSzczegoly(); el.lista.innerHTML = ''; start(); }
 function start() {
   const wybierz = token && !pam.get('dzial'); el.log.hidden = !!token; el.wybor.hidden = !wybierz; el.app.hidden = !token || !!wybierz; if (!token || wybierz) return; rysuj(); wczytajSzukam(); if (lekko) setTimeout(() => toast('Aplikacja ostatnio się zamykała, więc lista jest teraz bez zdjęć. Są w szczegółach.', 7000), 1500);
   const q = new URLSearchParams(location.search), t = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' '); if (location.search) history.replaceState(null, '', location.pathname);

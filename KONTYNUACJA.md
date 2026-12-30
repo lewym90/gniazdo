@@ -31,3 +31,4 @@
   - `LICZENIE` w `gniazdo.mjs` zmieniaj tylko wtedy, gdy trzeba przeczytać zapisane ogłoszenia od nowa.
   - `GET /ogloszenia?dzial=` zwraca jeden dział, a znalezione bez opisu (`skrot`), opis dociąga `GET /ogloszenia/:id`. Bez parametru (stara aplikacja) tylko najem.
   - Koszty zakupu liczy aplikacja (`kosztyZakupu`): PCC 2% (rynek wtórny, 0 zł przy pierwszym mieszkaniu), połowa maksymalnej taksy notarialnej z VAT, wpisy w księdze. Stawki sprawdzone w grudniu 2026.
+- 1.4.1 (tylko aplikacja): lista stoi w miejscu podczas oglądania, nowe oferty wchodzą po „Odśwież”, przy włączeniu, zmianie działu i po 15 minutach nieobecności (`scal`, `swieze`, `ruszone` w js/app.js).
