@@ -1,5 +1,5 @@
 // Gniazdo — aplikacja. Wklejasz link, serwer czyta ogłoszenie, tu widzisz zdjęcia, koszty i położenie.
-const WERSJA = '1.4.2';
+const WERSJA = '1.4.3';
 const API = (localStorage.getItem('gniazdo.api') || 'https://188-68-247-201.sslip.io/gniazdo-api').replace(/\/+$/, '');
 const $ = (s, w = document) => w.querySelector(s);
 const pam = { get: (k) => { try { return localStorage.getItem('gniazdo.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('gniazdo.' + k, v); } catch { /* */ } }, del: (k) => { try { localStorage.removeItem('gniazdo.' + k); } catch { /* */ } } };
@@ -304,7 +304,7 @@ async function dodajZrzuty(pliki, o) {
   try {
     toast(pliki.length > 1 ? `Wysyłam ${pliki.length} ${odm(pliki.length, 'obraz', 'obrazy', 'obrazów')}…` : 'Wysyłam zrzut…', 60000); const cz = []; for (const f of pliki.slice(0, 20)) { try { cz.push(await rozlozZrzut(f)); } catch { /* nieczytelny plik */ } }
     if (!cz.some((x) => x.zrzut)) return toast('Na tych obrazach nie ma tekstu ogłoszenia. Dodaj zrzut z treścią posta.', 5000);
-    const id = o?.id || (await wyslij('/zrzuty', { method: 'POST' })).id; if (!o && zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
+    const id = o?.id || (await wyslij('/zrzuty', { method: 'POST', body: { dzial } })).id; if (!o && zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
     for (const x of cz) if (x.zrzut) await wyslij(`/ogloszenia/${id}/zrzut`, { method: 'POST', raw: x.zrzut }); for (const x of cz.toSorted((a, b) => !!a.zrzut - !!b.zrzut)) if (x.foto) await wyslij(`/ogloszenia/${id}/zdjecie`, { method: 'POST', raw: x.foto }).catch(() => {});
     await wyslij(`/ogloszenia/${id}/odczytaj`, { method: 'POST' }); toast('Czytam treść ze zrzutów…'); await wczytaj(); sprawdzDzial([id]); scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) { toast(e.message); wczytaj(); }
@@ -325,8 +325,10 @@ function arkuszPoprawek(o) {
   const zk = d.zakup, pola = zk ? [['najem', 'Cena (zł)', k.razem], ['adm', 'Czynsz do wspólnoty (zł)', zk.czynsz], ['metraz', 'Metraż (m²)', d.metraz], o.typ === 'dom' ? ['dzialka', 'Działka (m²)', zk.dzialka] : ['pietro', 'Piętro (parter to 0)', typeof d.pietro === 'number' ? d.pietro : null], ['pokoje', 'Pokoje', d.pokoje], ['telefon', 'Telefon', d.telefon], ['ulica', 'Ulica i numer', d.ulica, 1], ['dzielnica', 'Dzielnica', d.dzielnica, 1]] : [['najem', 'Najem (zł)', s((x) => x === 'najem')], ['adm', 'Czynsz administracyjny (zł)', s((x) => grupa(x) === 'adm')], ['media', 'Media razem (zł)', s((x) => grupa(x) === 'media')], ['kaucja', 'Kaucja (zł)', k.kaucja?.kwota], ['prowizja', 'Prowizja (zł)', k.prowizja?.kwota], ['metraz', 'Metraż (m²)', d.metraz], ['pokoje', 'Pokoje', d.pokoje], ['pietro', 'Piętro (parter to 0)', typeof d.pietro === 'number' ? d.pietro : null], ['ulica', 'Ulica i numer', d.ulica, 1], ['dzielnica', 'Dzielnica', d.dzielnica], ['telefon', 'Telefon', d.telefon]];
   const na = (v) => v == null ? '' : String(v).replace('.', /^\d+\.\d+$/.test(String(v)) ? ',' : '.');
   const stany = zk ? `<label class="szer">Stan<select name="stan"><option value="">nie podano</option><option value="gotowe" ${zk.stan === 'gotowe' ? 'selected' : ''}>gotowe do zamieszkania</option><option value="deweloperski" ${zk.stan === 'deweloperski' ? 'selected' : ''}>stan deweloperski</option></select></label>` : '';
-  arkusz(`<h2>Popraw dane</h2><form class="formularz">${stany}${pola.map(([n, e, v, sz]) => `<label class="${sz ? 'szer' : ''}">${e}<input name="${n}" value="${esc(na(v))}" ${sz || n === 'dzielnica' ? '' : `inputmode="${n === 'telefon' ? 'tel' : 'decimal'}"`} autocomplete="off"></label>`).join('')}<button class="glowny szer">Zapisz</button></form>`);
-  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const r = {}; for (const [n, , v] of pola) { const x = e.target.elements[n].value.trim(); if (x !== na(v)) r[n] = x || null; } if (zk) { const x = e.target.elements.stan.value; if (x !== (zk.stan || '')) r.stan = x || null; } if (Object.keys(r).length) try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: { reczne: r } }); } catch (x) { return toast(x.message); } el.ark.close(); wczytaj(); };
+  const dzialy = ['facebook', 'wlasne'].includes(o.portal.id) ? `<label class="szer">Rodzaj ogłoszenia<select name="dzial"><option value="najem" ${zk ? '' : 'selected'}>na wynajem</option><option value="zakup" ${zk ? 'selected' : ''}>na sprzedaż</option></select></label>` : '';
+  arkusz(`<h2>Popraw dane</h2><form class="formularz">${dzialy}${stany}${pola.map(([n, e, v, sz]) => `<label class="${sz ? 'szer' : ''}">${e}<input name="${n}" value="${esc(na(v))}" ${sz || n === 'dzielnica' ? '' : `inputmode="${n === 'telefon' ? 'tel' : 'decimal'}"`} autocomplete="off"></label>`).join('')}<button class="glowny szer">Zapisz</button></form>`);
+  $('form', el.ark).onsubmit = async (e) => { e.preventDefault(); const nd = e.target.elements.dzial?.value; if (nd && nd !== (zk ? 'zakup' : 'najem')) { try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: { dzial: nd } }); } catch (x) { return toast(x.message); } el.ark.close(); zamknijSzczegoly(); await wczytaj(); return sprawdzDzial([o.id]); }
+    const r = {}; for (const [n, , v] of pola) { const x = e.target.elements[n].value.trim(); if (x !== na(v)) r[n] = x || null; } if (zk) { const x = e.target.elements.stan.value; if (x !== (zk.stan || '')) r.stan = x || null; } if (Object.keys(r).length) try { await wyslij('/ogloszenia/' + o.id, { method: 'POST', body: { reczne: r } }); } catch (x) { return toast(x.message); } el.ark.close(); wczytaj(); };
 }
 function arkuszWklej() {
   arkusz('<h2>Wklej link do ogłoszenia</h2><p>Może być kilka linków naraz albo skopiowany tekst posta z Facebooka.</p><form><textarea required aria-label="Linki do ogłoszeń" placeholder="https://"></textarea><button class="glowny" style="margin-top:14px">Dodaj</button></form>');
@@ -346,7 +348,7 @@ let dodaje = false;
 async function dodaj(t) {
   if (dodaje) return false; dodaje = true;
   try {
-    const j = await wyslij('/ogloszenia', { method: 'POST', body: { tekst: t } }); if (zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
+    const j = await wyslij('/ogloszenia', { method: 'POST', body: { tekst: t, dzial } }); if (zakladka !== 'wszystkie') zakladka = 'wszystkie'; if (widok === 'mapa') przelacz('lista');
     const n = j.nowe.length, b = j.byly.length; await wczytaj(); scrollTo({ top: 0, behavior: 'smooth' }); if (el.ark.open) el.ark.close();
     if (!n && b) { const o = znajdz(j.byly[0]); toast(b === 1 ? o?.odpada ? 'To już było, jest w zakładce Odpadły.' : 'To ogłoszenie już tu jest.' : 'Wszystkie te ogłoszenia już tu są.'); if (b === 1 && o?.d) setTimeout(() => otworz(o.id), 500); }
     else if (n > 1 || b) toast(`Dodaję ${n} ${odm(n, 'ogłoszenie', 'ogłoszenia', 'ogłoszeń')}${b ? `, ${b} już tu ${odm(b, 'było', 'były', 'było')}` : ''}.`);

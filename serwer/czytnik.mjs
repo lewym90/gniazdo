@@ -201,11 +201,11 @@ const ulicaZ = (n) => /^(ul|al|os|pl)\b\.?/i.test(n) ? n : /^osiedle /i.test(n) 
 const OSIEDLA = /^(Łuczanowice|Kościelniki|Górka Kościelnicka|Wyciąże|Przylasek|Ruszcza|Branice|Pleszów|Mogiła|Lubocza|Grębałów|Kantorowice|Węgrzynowice|Wolica|Wadów|Wróżenice|Tonie|Bronowice|Olszanica|Bielany|Przegorzały|Chełm|Wola Justowska|Tyniec|Kostrze|Bodzów|Pychowice|Skotniki|Sidzina|Kobierzyn|Kliny|Swoszowice|Opatkowice|Jugowice|Rajsko|Kosocice|Soboniowice|Wróblowice|Zbydniowice|Lusina|Bieżanów|Rybitwy|Przewóz|Rżąka|Złocień|Witkowice|Górka Narodowa|Zesławice|Mistrzejowice|Czyżyny|Ruczaj|Zakrzówek|Dębniki)( |$)/i;
 export function zloz(b, portal) {
   const opis = naTekst(b.opis || ''); const f = fakty(b.tytul, opis);
-  if (!b.sprzedaz && b.zTresci && wygladaNaSprzedaz(`${b.tytul || ''}\n${opis}`)) b.sprzedaz = true;
+  if (b.zTresci) b.sprzedaz = b.dzial ? b.dzial === 'zakup' : wygladaNaSprzedaz(`${b.tytul || ''}\n${opis}`, b.podpowiedz);
   const typ = b.typ || (/^[^\n]{0,80}\b(dom|domu|domek|bliźniak|szeregow\p{L}*)\b(?! (kultury|pracy|studenc))/iu.test((b.tytul || opis).trim()) && !/mieszkani[ea] w (dom|szereg)/i.test(b.tytul || opis.slice(0, 200)) ? 'dom' : 'mieszkanie');
   const zk = b.sprzedaz ? zakupZ({ ...b, typ }, opis, f) : null;
   if (b.adm && b.najem && b.adm === b.najem) b.adm = null; // częsty błąd wystawiających: ta sama kwota w obu polach
-  const k = zk ? { razem: zk.cena, skladniki: zk.cena ? [{ k: 'najem', nazwa: 'Cena', kwota: zk.cena, rodzaj: 'wliczone', z: 'portal' }] : [], jednorazowe: [], wCzynszu: [], wCzynszuPewne: [], niejasne: [], pewnosc: zk.cena ? 'wysoka' : 'niska', uwagi: zk.inna ? [`W treści widnieje inna cena: ${zk.inna.toLocaleString('pl-PL')} zł`] : [] } : koszty(`${opis}`, { najem: b.waluta && b.waluta !== 'PLN' ? null : b.najem, adm: b.adm, kaucja: b.kaucja, bezProwizji: /bez prowizji|0 ?% prowizji/i.test(b.tytul || '') });
+  const k = zk ? { razem: zk.cena, skladniki: zk.cena ? [{ k: 'najem', nazwa: 'Cena', kwota: zk.cena, rodzaj: 'wliczone', z: 'portal' }] : [], jednorazowe: [], wCzynszu: [], wCzynszuPewne: [], niejasne: [], pewnosc: zk.cena ? 'wysoka' : 'niska', uwagi: [...(zk.inna ? [`W treści widnieje inna cena: ${zk.inna.toLocaleString('pl-PL')} zł`] : []), ...zk.uwagi] } : koszty(`${opis}`, { najem: b.waluta && b.waluta !== 'PLN' ? null : b.najem, adm: b.adm, kaucja: b.kaucja, bezProwizji: /bez prowizji|0 ?% prowizji/i.test(b.tytul || '') });
   const uwagi = []; const u = [...new Set([...(b.udogodnienia || []), ...f.udogodnienia])]; if (b.winda === false && u.includes('winda')) u.splice(u.indexOf('winda'), 1);
   if (u.includes('garaż / miejsce postojowe') && u.includes('garaż')) u.splice(u.indexOf('garaż'), 1); if (u.includes('komórka lokatorska') && u.includes('piwnica')) u.splice(u.indexOf('piwnica'), 1);
   if (b.metraz && f.metraz && !b.recznie && Math.abs(b.metraz - f.metraz) / b.metraz > .35) f.metraz = null;
@@ -213,11 +213,12 @@ export function zloz(b, portal) {
   const ulica = b.ulica || f.ulica || null; const lat = Number(b.lat) || null, lon = Number(b.lon) || null;
   const par = { ...(b.par || {}) }; if (f.okazjonalny) par.Umowa = 'najem okazjonalny'; if (f.minOkres) par['Najkrócej na'] = f.minOkres;
   const dz = b.zk?.dzialka >= 20 && typ === 'dom' ? Math.round(b.zk.dzialka) : null; if (dz && !zk) par['Działka'] = `${dz.toLocaleString('pl-PL')} m²`; if (!zk && typ === 'dom' && b.zk?.rodzaj) par.Budynek = b.zk.rodzaj;
-  return { portal: portal.nazwa, portalId: portal.id, dzial: zk ? 'zakup' : 'najem', typ, ...(zk ? { zakup: zk.zakup } : dz ? { dzialka: dz } : {}), odKrakowa: odKrakowa(lat, lon), tytul: (b.tytul || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null, opis: opis.slice(0, 12000), koszty: k, metraz: b.metraz || f.metraz || null, pokoje: b.pokoje || f.pokoje || null, pietro: b.pietro ?? f.pietro ?? null, pieter: b.pieter || f.pieter || null,
+  return { portal: portal.nazwa, portalId: portal.id, dzial: zk ? 'zakup' : 'najem', ...(b.dzial ? { wybrany: b.dzial } : {}), typ, ...(zk ? { zakup: zk.zakup } : dz ? { dzialka: dz } : {}), odKrakowa: odKrakowa(lat, lon), tytul: (b.tytul || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null, opis: opis.slice(0, 12000), koszty: k, metraz: b.metraz || f.metraz || null, pokoje: b.pokoje || f.pokoje || null, pietro: b.pietro ?? f.pietro ?? null, pieter: b.pieter || f.pieter || null,
     od: data(b.od) || data(f.od) || null, ulica, dzielnica: poza ? null : b.dzielnica || f.dzielnica || null, okolica: b.okolica && b.okolica !== b.dzielnica ? b.okolica : null, miasto: b.miasto || null, lat, lon, przyblizona: !!b.przyblizona, rynek: odRynku(lat, lon),
     zwierzeta: f.zwierzeta && b.zwierzeta && f.zwierzeta !== b.zwierzeta ? 'do uzgodnienia' : b.zwierzeta || f.zwierzeta || null, udogodnienia: u.map((x) => x), kto: zk?.zakup.rynek === 'pierwotny' && b.kto === 'właściciel' ? null : b.slabeKto ? (f.kto || b.kto) : b.kto || f.kto || null, kontakt: b.kontakt?.trim() || null, telefon: (b.telefon || f.telefon || '').replace(/^\+?48\s*(?=\d{3})/, '').replace(/^(\d{3})\s?(\d{3})\s?(\d{3})$/, '$1 $2 $3') || null, dodane: data(b.dodane), ...(b.zk?.akt ? { zmienione: b.zk.akt } : {}), par, uwagi };
 }
-export const zTresci = (tekst, portal, tytul) => zloz({ tytul, zTresci: true, opis: String(tekst).replace(/\n/g, '<br>') }, portal);
+// dzial: wybrany ręcznie; podpowiedz: dział, w którym ogłoszenie dodano
+export const zTresci = (tekst, portal, tytul, { dzial, podpowiedz } = {}) => zloz({ tytul, dzial, podpowiedz, zTresci: true, opis: String(tekst).replace(/\n/g, '<br>') }, portal);
 
 export function zeStrony(html, url, status = 200) {
   const portal = portalZ(url); let b = null;

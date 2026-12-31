@@ -33,8 +33,18 @@ export function stanZ(pole, opis, { rynek, rok } = {}) {
 
 // ---------- cena z samej treści (wklejony post) ----------
 const ceny = (t) => { const w = []; for (const m of t.matchAll(/(?<![\d.,])(\d{1,2})(?:[.,](\d{1,3}))? ?(?:mln|milion\p{L}*)/giu)) w.push([Number(`${m[1]}.${m[2] || 0}`) * 1e6, m.index]); for (const m of t.matchAll(/(?<![\d.,])(\d{2,3}(?:[ .]?\d{3})|\d{1,2}[ .]?\d{3}[ .]?\d{3})(?:,\d\d)? ?zł(?! ?\/ ?m)/giu)) { const n = liczba(m[1]); if (n >= 50000 && n <= 3e7) w.push([n, m.index]); } for (const m of t.matchAll(/(?<![\d.,])(\d{2,3}) ?tys(?!\p{L}* ?(m2|m²|os|km))/giu)) w.push([Number(m[1]) * 1000, m.index]); return w; };
-export const wygladaNaSprzedaz = (t) => { t = poPolsku(naTekst(t)); if (!/sprzeda|na własność|rynek (wtórny|pierwotny)/i.test(t) || /do wynaj|na wynajem|wynajm(ę|ie)|czynsz najmu|odstępne|kaucj/i.test(t) && !/na sprzedaż|sprzedam/i.test(t)) return false; return ceny(t).some(([n]) => n >= 80000); };
-function cenaZTresci(t) { const l = t.split('\n'); for (const r of [/\bcen[ay]\b|kwot/i, /./]) for (const x of l) if (r.test(x) && !/miejsce postoj|garaż|komórk|działk[ai] obok/i.test(x)) { const c = ceny(x).filter(([n]) => n >= 80000); if (c.length) return c[0][0]; } return null; }
+// cena przy słowie „cena” liczy się też bez „zł”, bo zrzut bywa odczytany niedokładnie
+const cenyPrzyCenie = (x) => { const w = ceny(x); if (!w.length && /\bcen[aęy]\b/i.test(x)) for (const m of x.matchAll(/(?<![\d.,])(\d{2,3}[ .]\d{3}|\d[ .]\d{3}[ .]\d{3}|\d{6,7})(?!\d)(?! ?(?:zł|z[lt])? ?\/ ?m)/giu)) { const n = liczba(m[1].replace(/\./g, '')); if (n >= 80000 && n <= 3e7) w.push([n, m.index]); } return w; };
+function cenaZTresci(t) { const l = t.split('\n'); for (const r of [/\bcen[aęy]\b|kwot/i, /./]) for (const x of l) if (r.test(x) && !/miejsce postoj|garaż|komórk|działk[ai] obok|kaucj/i.test(x)) { const c = cenyPrzyCenie(x).filter(([n]) => n >= 80000); if (c.length) return c[0][0]; } return null; }
+// Sprzedaż czy najem? Rozstrzyga cena: setki tysięcy to sprzedaż, nawet gdy nigdzie nie pada słowo „sprzedam”.
+// Dopiero gdy z treści nic nie wynika, liczy się dział, w którym ogłoszenie dodano (podpowiedz).
+export function wygladaNaSprzedaz(t, podpowiedz) {
+  t = poPolsku(naTekst(t)); const slowo = /(?<!\p{L})(sprzedam|sprzedaję|do sprzedania|na sprzedaż|na własność)|rynek (wtórny|pierwotny)/iu.test(t), najem = /do wynaj|do najęcia|(?<!pod |na )wynajem (mieszkani|dom)|wynajm(ę|uj|ie)|czynsz najmu|odstępne|kaucj/i.test(t), miekko = /(?<!(idealn\p{L}*|świetn\p{L}*|doskonał\p{L}*|również|także|też) (pod |na ))(?<!pod )wynajem/iu.test(t);
+  if (t.split('\n').some((x) => /\bcen[aęy]\b/i.test(x) && !/kaucj/i.test(x) && cenyPrzyCenie(x).some(([n]) => n >= 80000))) return true;
+  const duza = cenaZTresci(t); if (duza) return slowo || !najem; if (najem) return false; if (slowo) return true; if (miekko) return false;
+  const mies = t.split('\n').some((x) => [...x.matchAll(/(?<![\d.,])(\d{1,2}[ .]?\d{3}) ?zł(?! ?\/ ?m(?:2|²|kw))/giu)].some((m) => { const n = liczba(m[1]); return n >= 1000 && n <= 25000 && !/(czynsz|opłat|media|administrac|parking|garaż|postoj)[^\d\n]{0,30}$/i.test(x.slice(0, m.index)); }));
+  return !mies && podpowiedz === 'zakup';
+}
 
 // ---------- jeden zapis ogłoszenia sprzedaży ----------
 export function zakupZ(b, opis, f) {
@@ -50,7 +60,10 @@ export function zakupZ(b, opis, f) {
   // prowizja: procent albo wyraźne „bez prowizji”
   const pz = t.split(/\n|(?<=[.!?;]) /).filter((x) => /prowizj/i.test(x)); let prowizja = null;
   for (const x of pz) { if (/(bez|brak|0 ?%|zero) (\p{L}+ )?prowizj|prowizj\p{L}*:? ?(0 ?%|brak|zero|0 zł)|nie (płaci|pobiera|ponosi)\p{L}*[^.]{0,30}prowizj/iu.test(x)) { prowizja = { zero: true, cytat: x.trim().slice(0, 160) }; break; } const m = /prowizj\p{L}*[^\n]{0,60}?(?<!\d)([1-4](?:[.,]\d{1,2})?) ?%/iu.exec(x); if (m) { prowizja = { procent: Number(m[1].replace(',', '.')), vat: /vat/i.test(x), cytat: x.trim().slice(0, 160) }; break; } }
-  return { cena, metraz, zakup: { cenaM: cena && metraz ? Math.round(cena / metraz) : null, ...s, umeblowane, rynek, prowizja, dzialka: b.typ === 'dom' && dz >= 20 ? Math.round(dz) : null, rodzaj: z.rodzaj || null, czynsz, doplaty, inwestycja: z.inwestycja || null, firma: z.firma || null, odbior: z.odbior || null, udzialy: /udzia[łl]\p{L}* w|(sprzedam|sprzedaż) udzia[łl]/iu.test(b.tytul || '') || undefined } , inna };
+  // rzeczy, które łatwo przeoczyć: remont jeszcze trwa, a zdjęcia to projekt
+  const uwagi = []; const kr = /(?:koniec|zakończeni\p{L}*) (?:remontu|prac|wykończeni\p{L}*)[^\n\d.]{0,25}?((?:(?:stycz|lut|mar|kwie|maj|czerw|lip|sierp|wrze|paźdz|listop|grud)\p{L}* |[I1V]{1,4} kwarta\p{L}* |\d{1,2}[./])20\d\d)/iu.exec(t.replace(/\n/g, ' ')); if (kr) uwagi.push(`Remont jeszcze trwa, koniec: ${kr[1]}`);
+  if (/(zdjęci|fotografi|ilustracj)\p{L}*[^.\n]{0,40}wizualizacj|wizualizacj\p{L}*[^.\n]{0,20}(zdjęci|poglądow)/iu.test(t)) uwagi.push('Zdjęcia to wizualizacja');
+  return { cena, metraz, uwagi, zakup: { cenaM: cena && metraz ? Math.round(cena / metraz) : null, ...s, umeblowane, rynek, prowizja, dzialka: b.typ === 'dom' && dz >= 20 ? Math.round(dz) : null, rodzaj: z.rodzaj || null, czynsz, doplaty, inwestycja: z.inwestycja || null, firma: z.firma || null, odbior: z.odbior || null, udzialy: /udzia[łl]\p{L}* w|(sprzedam|sprzedaż) udzia[łl]/iu.test(b.tytul || '') || undefined } , inna };
 }
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/\b(sp|z|o|oo|s\.?a|sk|spolka|deweloper|developer|nieruchomosci|group|grupa)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
 // ta sama inwestycja dewelopera: ta sama firma i ulica (albo nazwa osiedla)

@@ -12,7 +12,8 @@ import { praca, pasuje, uruchomSzukanie, KATEGORIE, katZ } from './szukanie.mjs'
 import { odKrakowa, kluczInwestycji } from './zakup.mjs';
 import zlib from 'node:zlib';
 
-export const WERSJA = '1.4.0';
+export const WERSJA = '1.4.3';
+const TRESCI = '1.4.3'; // jak wyżej, ale tylko dla postów i wklejonych treści
 const LICZENIE = '1.4.0'; // zmienia się tylko wtedy, gdy ogłoszenia trzeba przeczytać od nowa innymi zasadami
 const PORT = Number(process.env.PORT || 19020);
 const DANE = process.env.GNIAZDO_DANE || './dane';
@@ -134,25 +135,41 @@ async function przeczytaj({ id, odswiez }) {
     db.prepare('UPDATE ogloszenia SET stan = ?, blad = ?, sprawdzone = ? WHERE id = ?').run(zn && e.rodzaj === 'zniknelo' ? 'blad' : 'tresc', zn ? e.message : 'Nie udało się odczytać tej strony.', teraz(), id);
   }
 }
-async function zapiszTresc(o, tekst) {
+async function zapiszTresc(o, tekst, dzial) {
   const portal = o.url ? portalZ(o.url) : o.klucz.startsWith('zrzut:') ? { id: 'facebook', nazwa: 'Facebook' } : { id: 'wlasne', nazwa: 'Wklejone' };
-  const d = await polozenie(zTresci(tekst, portal, '')); d.tytul = null;
+  const d = await polozenie(zTresci(tekst, portal, '', { dzial, podpowiedz: o.dzial })); d.tytul = null;
   db.prepare("UPDATE ogloszenia SET stan = 'gotowe', blad = NULL, dane = ?, wlasna = 1, sprawdzone = ?, dzial = ?, typ = ? WHERE id = ?").run(JSON.stringify(d), teraz(), d.dzial, d.typ, o.id);
 }
 // ---------- zrzuty ekranu (Facebook): tekst czyta tesseract na tym serwerze, nic nie wychodzi na zewnątrz ----------
 const TESSERACT = process.env.GNIAZDO_TESSERACT || 'tesseract';
-function ocr(plik) {
+function tess(plik, ...opcje) {
   return new Promise((ok) => {
-    const p = spawn(TESSERACT, [plik, 'stdout', '-l', 'pol+eng', '--psm', '3'], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, OMP_THREAD_LIMIT: '1' } }); let o = '';
+    const p = spawn(TESSERACT, [plik, 'stdout', '-l', 'pol+eng', ...opcje], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, OMP_THREAD_LIMIT: '1' } }); let o = '';
     const t = setTimeout(() => p.kill('SIGKILL'), 90e3); p.stdout.on('data', (c) => { if (o.length < 2e5) o += c; }); p.on('error', () => { clearTimeout(t); ok(null); }); p.on('close', (k) => { clearTimeout(t); ok(k === 0 ? o : null); });
   });
 }
 const SMIECI = /^(lubię to!?|komentarz\w*|udostępnij|wyślij|obserwuj\w*|dołącz|odpowiedz|wyświetl (więcej|tłumaczenie|mniej)|zobacz (więcej|tłumaczenie|oryginał)|oceń (to )?tłumaczeni.*|rate this translation|pokaż (oryginał|tłumaczenie)|.* · ?dołącz.*|.*(godz|min|dni)\. ?[·*•-].{0,4}|napisz( coś| komentarz)?.*|skomentuj.*|marketplace|wyślij wiadomość.*|wyślij do sprzedawcy.*|opis sprzedawcy|szczegóły|zapisz|wiadomość|szukaj.*|\d+ (komentarz\w*|udostępnie\w*|osób|polubie\w*).*|najtrafniejsze|autor|like|comment|share|see more|see translation|\d{1,2}:\d{2}.*|.{0,3})$/i;
+// Zwykłe czytanie gubi czasem całą linię, np. cenę między kreskami i emotikonami. Drugie, linia po linii, uzupełnia tylko to, czego brakuje.
+const pary = (l) => { const t = l.toLowerCase().replace(/[^\p{L}]/gu, ''), z = new Set(); for (let i = 0; i < t.length - 1; i++) z.add(t.slice(i, i + 2)); return z; };
+const taSama = (a, b) => { if (!a.size || !b.size) return false; let n = 0; for (const x of a) if (b.has(x)) n++; const m = Math.min(a.size, b.size); return 2 * n / (a.size + b.size) >= .55 || (m >= 9 && n / m >= .75); };
+const kwoty = (l) => [...l.matchAll(/\d[\d .]*\d/g)].map((m) => m[0].replace(/\D/g, '')).filter((x) => x.length >= 3);
+export function uzupelnij(glowny, tsv) {
+  const linie = new Map(); for (const w of String(tsv || '').split('\n').slice(1)) { const k = w.split('\t'); if (k[0] !== '5' || !k[11]?.trim()) continue; const kl = k.slice(1, 5).join(); if (!linie.has(kl)) linie.set(kl, []); linie.get(kl).push([k[11].trim(), Number(k[10])]); }
+  const g = String(glowny).split('\n').map((t) => ({ t, p: pary(t) })); let ost = -1;
+  for (const sl of linie.values()) {
+    while (sl.length && (sl[0][1] < 60 || !/[\p{L}\d]{2}/u.test(sl[0][0])) && !/^\d/.test(sl[0][0])) sl.shift(); if (!sl.length) continue;
+    const t = sl.map((x) => x[0]).join(' '), pewnosc = sl.reduce((a, x) => a + x[1] * x[0].length, 0) / sl.reduce((a, x) => a + x[0].length, 0), p = pary(t); const i = g.findIndex((x) => taSama(p, x.p));
+    if (i >= 0) { if (!kwoty(g[i].t).length && kwoty(t).length && pewnosc >= 75 && kwoty(t).every((k) => !kwoty(glowny).includes(k))) g[i] = { t, p }; ost = i; continue; }
+    if (pewnosc < 75 || (t.match(/\p{L}{3,}/gu) || []).length < (kwoty(t).length ? 1 : /\d/.test(t) ? 2 : 3)) continue; g.splice(++ost, 0, { t, p });
+  }
+  return g.map((x) => x.t).join('\n');
+}
+export async function ocr(plik) { const a = await tess(plik, '--psm', '3'); if (a === null) return null; return uzupelnij(a, await tess(plik, '--psm', '6', 'tsv')); }
 export function sklejZrzuty(teksty) {
   const w = [], byly = new Set(); const kl = (l) => l.toLowerCase().replace(/[^\p{L}\d]/gu, '');
   for (const t of teksty) for (let l of String(t).split('\n')) {
     l = l.replace(/[ \t]+/g, ' ').replace(/^[^\p{L}\d(+*•\-–]+/u, '').replace(/\bz[1lIt]\b/g, 'zł').replace(/(\d) ?z[1lI](?!\p{L})/gu, '$1 zł').replace(/\bm[?”"'°](?=\s|[,.;)]|$)/g, 'm²').trim(); if (!l) { if (w.at(-1)) w.push(''); continue; }
-    l = l.replace(/^(?!w |z |i |o |u |a |na |od |do |ul |za |po |ok |nr |we |ze )\p{Ll}{1,2} (?=\p{Lu})/u, ''); if (SMIECI.test(l) || /^lubię to!? .*(komentarz|udostępnij)/i.test(l)) continue; const k = kl(l); if (k.length > 8 && byly.has(k)) continue; byly.add(k); w.push(l);
+    l = l.replace(/^a (?=\p{Lu})/u, '').replace(/^(?!w |z |i |o |u |a |na |od |do |ul |za |po |ok |nr |we |ze )\p{Ll}{1,2} (?=\p{Lu})/u, ''); if (SMIECI.test(l) || /^lubię to!? .*(komentarz|udostępnij)/i.test(l)) continue; const k = kl(l); if (k.length > 8 && byly.has(k)) continue; byly.add(k); w.push(l);
   }
   // zdanie złamane przez szerokość ekranu wraca do jednej linii
   const s = []; for (const l of w) { const p = s.at(-1); if (p && l && /[\p{Ll},+(]$/u.test(p) && p.length > 26 && /^[\p{Ll}\d+(]/u.test(l) && !/^\d+ ?(zł|pln)/i.test(l)) s[s.length - 1] = `${p} ${l}`; else if (p && l && p.length > 26 && /^(zł|pln)\b/i.test(l)) s[s.length - 1] = `${p} ${l}`; else s.push(l); }
@@ -170,7 +187,9 @@ function usun(id) { db.prepare('DELETE FROM ogloszenia WHERE id = ?').run(id); d
 // po restarcie dokończ to, co było w trakcie
 for (const o of db.prepare("SELECT id, url FROM ogloszenia WHERE stan = 'czyta'").all()) if (fs.existsSync(path.join(DANE, 'zrzuty', o.id))) odczytajZrzuty(o.id); else if (o.url) zaplanuj(o.id); else usun(o.id);
 // po nowej wersji kosztów przelicz to, co już zapisane, bez czekania na dobowe sprawdzenie
-if (ust('koszty') !== LICZENIE) { db.prepare("UPDATE ogloszenia SET sprawdzone = 0 WHERE stan = 'gotowe' AND wlasna = 0 AND url IS NOT NULL AND znikla IS NULL").run(); for (const o of db.prepare("SELECT * FROM ogloszenia WHERE stan = 'gotowe' AND wlasna = 1").all()) { const d = J(o.dane); if (d?.opis) { const n = zTresci(d.opis, { id: d.portalId, nazwa: d.portal }, ''); const zapisz = (x) => db.prepare('UPDATE ogloszenia SET dane = ?, dzial = ?, typ = ? WHERE id = ?').run(JSON.stringify({ ...x, tytul: null }), x.dzial, x.typ, o.id); zapisz(n); if (process.env.GNIAZDO_BEZ_STARTU !== '1') polozenie(n).then((x) => { if (x.lat && wez(o.id)) zapisz(x); }).catch(() => {}); } } ustaw('koszty', LICZENIE); if (process.env.GNIAZDO_BEZ_STARTU !== '1') db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND sprawdzone = 0").all().forEach((o, i) => setTimeout(() => zaplanuj(o.id, true), 2000 + i * 4000).unref()); }
+// posty i wklejone treści czyta serwer sam, więc nowe zasady obejmują je od razu
+if (ust('tresci') !== TRESCI) { for (const o of db.prepare("SELECT * FROM ogloszenia WHERE stan = 'gotowe' AND (wlasna = 1 OR json_extract(dane, '$.portalId') = 'facebook')").all()) { const d = J(o.dane); if (d?.opis) { const n = zTresci(d.opis, { id: d.portalId, nazwa: d.portal }, '', { dzial: d.wybrany, podpowiedz: o.dzial }); const zapisz = (x) => db.prepare('UPDATE ogloszenia SET dane = ?, dzial = ?, typ = ? WHERE id = ?').run(JSON.stringify({ ...x, tytul: null }), x.dzial, x.typ, o.id); zapisz(n); if (process.env.GNIAZDO_BEZ_STARTU !== '1') polozenie(n).then((x) => { if (x.lat && wez(o.id)) zapisz(x); }).catch(() => {}); } } ustaw('tresci', TRESCI); }
+if (ust('koszty') !== LICZENIE) { db.prepare("UPDATE ogloszenia SET sprawdzone = 0 WHERE stan = 'gotowe' AND wlasna = 0 AND url IS NOT NULL AND znikla IS NULL").run(); ustaw('koszty', LICZENIE); if (process.env.GNIAZDO_BEZ_STARTU !== '1') db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND sprawdzone = 0").all().forEach((o, i) => setTimeout(() => zaplanuj(o.id, true), 2000 + i * 4000).unref()); }
 // raz na dobę każde ogłoszenie: czy dalej wisi i czy nie zmieniła się cena (po jednym, bez pośpiechu)
 if (process.env.GNIAZDO_BEZ_STARTU !== '1') setInterval(() => {
   const o = db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND url IS NOT NULL AND wlasna = 0 AND odpada = 0 AND znikla IS NULL AND sprawdzone < CASE WHEN dzial = 'zakup' AND znalezione = 1 THEN ? ELSE ? END ORDER BY sprawdzone LIMIT 1").get(teraz() - CO_ILE_ZAKUP, teraz() - CO_ILE);
@@ -349,8 +368,8 @@ async function obsluz(req, res) {
     return send(200, { ...szukanie.ustawienia(), portale: szukanie.stan('najem'), portaleZakup: szukanie.stan('zakup'), kat, czeka: szukanie.czeka('nm'), whatsapp: !!GONIEC });
   }
   if (p === '/ogloszenia' && POST) {
-    const tekst = String((await json(req)).tekst || '').slice(0, 60000); const linki = linkiZ(tekst).slice(0, 60); const nowe = [], byly = [];
-    const nowyWpis = (url, klucz) => { const id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone) VALUES (?, ?, ?, 'czyta', ?)").run(id, klucz, url, teraz()); return id; };
+    const cialoJ = await json(req), tekst = String(cialoJ.tekst || '').slice(0, 60000), gdzie = cialoJ.dzial === 'zakup' ? 'zakup' : 'najem'; const linki = linkiZ(tekst).slice(0, 60); const nowe = [], byly = [];
+    const nowyWpis = (url, klucz) => { const id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone, dzial) VALUES (?, ?, ?, 'czyta', ?, ?)").run(id, klucz, url, teraz(), gdzie); return id; };
     const reszta = linki.reduce((t, l) => t.replaceAll(l, ' '), tekst).replace(/https?:\/\/\S+/g, ' ').trim();
     const samaTresc = !linki.length || (linki.length === 1 && portalZ(linki[0]).id === 'facebook' && reszta.length > 80);
     if (samaTresc) {
@@ -361,7 +380,7 @@ async function obsluz(req, res) {
     for (const url of linki) { const k = kluczZ(url); const jest = db.prepare('SELECT id, odpada FROM ogloszenia WHERE klucz = ? OR url = ?').get(k, url); if (jest) { db.prepare('UPDATE ogloszenia SET znalezione = 0 WHERE id = ?').run(jest.id); byly.push(jest.id); continue; } const id = nowyWpis(url, k); nowe.push(id); zaplanuj(id); }
     return send(200, { nowe, byly });
   }
-  if (p === '/zrzuty' && POST) { const id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone) VALUES (?, ?, NULL, 'czyta', ?)").run(id, 'zrzut:' + id, teraz()); return send(200, { id }); }
+  if (p === '/zrzuty' && POST) { const gdzie = (await json(req).catch(() => ({}))).dzial === 'zakup' ? 'zakup' : 'najem', id = losowe(9); db.prepare("INSERT INTO ogloszenia (id, klucz, url, stan, utworzone, dzial) VALUES (?, ?, NULL, 'czyta', ?, ?)").run(id, 'zrzut:' + id, teraz(), gdzie); return send(200, { id }); }
   const m = /^\/ogloszenia\/([\w-]{6,40})(?:\/(tresc|zdjecie|odswiez|zrzut|odczytaj))?$/.exec(p);
   if (m) {
     const o = wez(m[1]); if (!o) return send(404, { blad: 'Tego ogłoszenia już tu nie ma.' });
@@ -370,6 +389,7 @@ async function obsluz(req, res) {
     if (!m[2] && POST) {
       const b = await json(req);
       if (o.znalezione && (b.zostaw || b.ulubione || b.notatka || b.reczne)) { db.prepare('UPDATE ogloszenia SET znalezione = 0, odpada = 0, utworzone = ? WHERE id = ?').run(teraz(), o.id); doZdjec.add(o.id); zaplanuj(o.id, true); }
+      if (['najem', 'zakup'].includes(b.dzial) && b.dzial !== o.dzial && J(o.dane)?.opis && (o.wlasna || !o.url)) { await zapiszTresc(o, J(o.dane).opis, b.dzial); return send(200, { ok: true }); }
       if ('ulubione' in b) db.prepare('UPDATE ogloszenia SET ulubione = ? WHERE id = ?').run(b.ulubione ? 1 : 0, o.id);
       if ('odpada' in b) db.prepare('UPDATE ogloszenia SET odpada = ?, sprawdzone = CASE znalezione WHEN 1 THEN ? ELSE sprawdzone END WHERE id = ?').run(b.odpada ? 1 : 0, teraz(), o.id);
       if (typeof b.notatka === 'string') db.prepare('UPDATE ogloszenia SET notatka = ? WHERE id = ?').run(b.notatka.slice(0, 4000), o.id);
