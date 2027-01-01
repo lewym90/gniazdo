@@ -10,10 +10,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { czytaj, pobierz, linkiZ, portalZ, kluczZ, zTresci, odRynku, BladCzytania } from './czytnik.mjs';
 import { praca, pasuje, uruchomSzukanie, KATEGORIE, katZ } from './szukanie.mjs';
 import { odKrakowa, kluczInwestycji } from './zakup.mjs';
+import { wybierzPost } from './post.mjs';
 import zlib from 'node:zlib';
 
-export const WERSJA = '1.4.3';
-const TRESCI = '1.4.3'; // jak wyżej, ale tylko dla postów i wklejonych treści
+export const WERSJA = '1.4.4';
+const TRESCI = '1.4.4'; // jak wyżej, ale tylko dla postów i wklejonych treści
 const LICZENIE = '1.4.0'; // zmienia się tylko wtedy, gdy ogłoszenia trzeba przeczytać od nowa innymi zasadami
 const PORT = Number(process.env.PORT || 19020);
 const DANE = process.env.GNIAZDO_DANE || './dane';
@@ -97,12 +98,12 @@ export function wybierzMiejsce(l, d, q) {
 async function polozenie(d) {
   if (d.lat || process.env.GNIAZDO_BEZ_GEO === '1') return d;
   const poza = d.miasto && !/krak/i.test(d.miasto), ul = d.ulica?.replace(/^(ul|al|pl)\. /, '').replace(/^os\. /, 'osiedle ');
-  const proby = poza ? [ul && `${ul}, ${d.miasto}`, d.miasto] : [ul && `${ul}, Kraków`, d.dzielnica && !DUZE.test(d.dzielnica) && `${d.dzielnica}, Kraków`];
+  const proby = d.proby?.length && poza ? [ul && `${ul}, ${d.miasto}`, ...d.proby] : poza ? [ul && `${ul}, ${d.miasto}`, d.miasto] : [ul && `${ul}, Kraków`, d.dzielnica && !DUZE.test(d.dzielnica) && `${d.dzielnica}, Kraków`];
   for (const q of proby.filter(Boolean)) {
     await spij(Math.max(0, ostGeo + 1100 - teraz())); ostGeo = teraz();
     try {
-      const r = await pobierz(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&addressdetails=1&countrycodes=pl&bounded=1&viewbox=${poza ? '19.35,50.4,20.6,49.7' : '19.75,50.15,20.25,49.95'}&q=${encodeURIComponent(q)}`, { typ: 'application/json', czas: 10000, ua: `Gniazdo/${WERSJA} (github.com/lewym90/gniazdo; uzytek domowy)` });
-      const l = JSON.parse(r.html); const w = poza ? l.find((x) => ['place', 'boundary', 'highway', 'building'].includes(x.category) && x.display_name.includes(d.miasto)) : wybierzMiejsce(l, d, q); if (w) { const lat = Number(w.lat), lon = Number(w.lon); return { ...d, lat, lon, przyblizona: true, rynek: odRynku(lat, lon), odKrakowa: odKrakowa(lat, lon), geo: true }; }
+      const r = await pobierz(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&addressdetails=1&countrycodes=pl&bounded=1&viewbox=${d.proby ? '18.9,50.7,21.6,49.1' : poza ? '19.35,50.4,20.6,49.7' : '19.75,50.15,20.25,49.95'}&q=${encodeURIComponent(q)}`, { typ: 'application/json', czas: 10000, ua: `Gniazdo/${WERSJA} (github.com/lewym90/gniazdo; uzytek domowy)` });
+      const l = JSON.parse(r.html); const nazwa = d.proby?.includes(q) ? q : d.miasto; const w = poza ? l.find((x) => ['place', 'boundary', 'highway', 'building'].includes(x.category) && x.display_name.split(', ').includes(nazwa) && /małopolsk/i.test(x.display_name)) : wybierzMiejsce(l, d, q); if (w) { const lat = Number(w.lat), lon = Number(w.lon); return { ...d, ...(poza ? { miasto: nazwa } : {}), lat, lon, przyblizona: true, rynek: odRynku(lat, lon), odKrakowa: odKrakowa(lat, lon), geo: true }; }
     } catch { /* bez mapy też działa */ }
   }
   return d;
@@ -178,7 +179,7 @@ export function sklejZrzuty(teksty) {
 async function odczytajZrzuty(id) {
   const kat = path.join(DANE, 'zrzuty', id); let pliki = []; try { pliki = fs.readdirSync(kat).sort((a, b) => parseInt(a) - parseInt(b)); } catch { /* */ }
   const teksty = []; let brak = false; for (const f of pliki) { const t = await ocr(path.join(kat, f)); if (t === null) brak = true; else teksty.push(t); }
-  fs.rmSync(kat, { recursive: true, force: true }); const o = wez(id); if (!o) return; const tekst = sklejZrzuty(teksty);
+  fs.rmSync(kat, { recursive: true, force: true }); const o = wez(id); if (!o) return; const tekst = sklejZrzuty(teksty.map((t, i) => wybierzPost(t, i, teksty.length)));
   if (tekst.replace(/\s/g, '').length < 40) { db.prepare("UPDATE ogloszenia SET stan = 'tresc', blad = ? WHERE id = ?").run(brak ? 'Serwer nie umie jeszcze czytać zrzutów. Uruchom na nim: gniazdo aktualizuj' : 'Na zrzutach nie widać treści ogłoszenia.', id); return; }
   await zapiszTresc(o, tekst);
 }
@@ -188,7 +189,7 @@ function usun(id) { db.prepare('DELETE FROM ogloszenia WHERE id = ?').run(id); d
 for (const o of db.prepare("SELECT id, url FROM ogloszenia WHERE stan = 'czyta'").all()) if (fs.existsSync(path.join(DANE, 'zrzuty', o.id))) odczytajZrzuty(o.id); else if (o.url) zaplanuj(o.id); else usun(o.id);
 // po nowej wersji kosztów przelicz to, co już zapisane, bez czekania na dobowe sprawdzenie
 // posty i wklejone treści czyta serwer sam, więc nowe zasady obejmują je od razu
-if (ust('tresci') !== TRESCI) { for (const o of db.prepare("SELECT * FROM ogloszenia WHERE stan = 'gotowe' AND (wlasna = 1 OR json_extract(dane, '$.portalId') = 'facebook')").all()) { const d = J(o.dane); if (d?.opis) { const n = zTresci(d.opis, { id: d.portalId, nazwa: d.portal }, '', { dzial: d.wybrany, podpowiedz: o.dzial }); const zapisz = (x) => db.prepare('UPDATE ogloszenia SET dane = ?, dzial = ?, typ = ? WHERE id = ?').run(JSON.stringify({ ...x, tytul: null }), x.dzial, x.typ, o.id); zapisz(n); if (process.env.GNIAZDO_BEZ_STARTU !== '1') polozenie(n).then((x) => { if (x.lat && wez(o.id)) zapisz(x); }).catch(() => {}); } } ustaw('tresci', TRESCI); }
+if (ust('tresci') !== TRESCI) { for (const o of db.prepare("SELECT * FROM ogloszenia WHERE stan = 'gotowe' AND (wlasna = 1 OR json_extract(dane, '$.portalId') = 'facebook')").all()) { const d = J(o.dane); if (d?.opis) { const n = zTresci(d.portalId === 'facebook' ? wybierzPost(d.opis) : d.opis, { id: d.portalId, nazwa: d.portal }, '', { dzial: d.wybrany, podpowiedz: o.dzial }); const zapisz = (x) => db.prepare('UPDATE ogloszenia SET dane = ?, dzial = ?, typ = ? WHERE id = ?').run(JSON.stringify({ ...x, tytul: null }), x.dzial, x.typ, o.id); zapisz(n); if (process.env.GNIAZDO_BEZ_STARTU !== '1') polozenie(n).then((x) => { if (x.lat && wez(o.id)) zapisz(x); }).catch(() => {}); } } ustaw('tresci', TRESCI); }
 if (ust('koszty') !== LICZENIE) { db.prepare("UPDATE ogloszenia SET sprawdzone = 0 WHERE stan = 'gotowe' AND wlasna = 0 AND url IS NOT NULL AND znikla IS NULL").run(); ustaw('koszty', LICZENIE); if (process.env.GNIAZDO_BEZ_STARTU !== '1') db.prepare("SELECT id FROM ogloszenia WHERE stan = 'gotowe' AND sprawdzone = 0").all().forEach((o, i) => setTimeout(() => zaplanuj(o.id, true), 2000 + i * 4000).unref()); }
 // raz na dobę każde ogłoszenie: czy dalej wisi i czy nie zmieniła się cena (po jednym, bez pośpiechu)
 if (process.env.GNIAZDO_BEZ_STARTU !== '1') setInterval(() => {

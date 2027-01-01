@@ -34,3 +34,4 @@
 - 1.4.1 (tylko aplikacja): lista stoi w miejscu podczas oglądania, nowe oferty wchodzą po „Odśwież”, przy włączeniu, zmianie działu i po 15 minutach nieobecności (`scal`, `swieze`, `ruszone` w js/app.js).
 - 1.4.2: serce przenosi ofertę do Ulubionych (nie ma jej już w Moich); zdjęcie serca odkłada ją do Moich.
 - 1.4.3: dział postu rozstrzyga cena (`wygladaNaSprzedaz`), potem dział, z którego dodano; zrzuty czytane dwa razy (`uzupelnij`), bo tesseract gubił linię z ceną między kreskami; w „Popraw dane” można zmienić rodzaj ogłoszenia. `TRESCI` w gniazdo.mjs przelicza zapisane posty po zmianie zasad.
+- 1.4.4: `serwer/post.mjs`: ze zrzutu brany jest tylko właściwy post (bez kawałków postów nad nim i pod nim), dom czy mieszkanie, miejscowość poza Krakowem (kandydatów potwierdza mapa). Próby na zrzutach: 30 wygenerowanych postów plus prawdziwe.
